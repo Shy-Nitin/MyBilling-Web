@@ -31,7 +31,7 @@ export function HomePage() {
     tax: 2.38,
     total: 50.08,
     customerName: "Counter Walk-in Retail",
-    paymentMode: "Cash [F2]",
+    paymentMode: "Cash",
     orderNumber: "INV-2048",
   });
 

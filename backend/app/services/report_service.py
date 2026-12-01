@@ -1,5 +1,5 @@
-from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import func, case
 from datetime import datetime, timedelta
 from typing import List, Optional
 from backend.app.models.invoice import Invoice, InvoiceItem
@@ -70,9 +70,13 @@ def get_dashboard_metrics(db: Session, date_range: str = "today", user_id: int =
     profit_change = _calc_change(net_profit, prev_profit)
     velocity_change = _calc_change(float(len(current_invoices)), float(len(prev_invoices)))
 
-    # Outstanding Udhar for user
-    unsettled_udhar = db.query(func.sum(Shop.current_balance)).filter(Shop.user_id == user_id).scalar() or 0.0
-    unsettled_udhar_count = db.query(Shop).filter(Shop.current_balance > 0, Shop.user_id == user_id).count()
+    # Outstanding Udhar for user (single aggregate query)
+    udhar_row = db.query(
+        func.coalesce(func.sum(Shop.current_balance), 0.0).label("total"),
+        func.coalesce(func.sum(case((Shop.current_balance > 0, 1), else_=0)), 0).label("cnt"),
+    ).filter(Shop.user_id == user_id).first()
+    unsettled_udhar = float(udhar_row.total or 0.0) if udhar_row else 0.0
+    unsettled_udhar_count = int(udhar_row.cnt or 0) if udhar_row else 0
 
     # Sales pulse
     pulse_slots = []
@@ -126,7 +130,14 @@ def get_dashboard_metrics(db: Session, date_range: str = "today", user_id: int =
             )
 
     recent_invoices = []
-    recent_db_invoices = db.query(Invoice).filter(Invoice.user_id == user_id).order_by(Invoice.created_at.desc()).limit(10).all()
+    recent_db_invoices = (
+        db.query(Invoice)
+        .options(joinedload(Invoice.shop))
+        .filter(Invoice.user_id == user_id)
+        .order_by(Invoice.created_at.desc(), Invoice.id.desc())
+        .limit(10)
+        .all()
+    )
     for inv in recent_db_invoices:
         recent_invoices.append({
             "id": inv.id,
@@ -154,73 +165,79 @@ def get_dashboard_metrics(db: Session, date_range: str = "today", user_id: int =
 
 def get_profit_analytics_series(db: Session, user_id: int = 1) -> list[ProfitAnalyticsPoint]:
     today = datetime.utcnow().date()
+    start_7d = datetime.combine(today - timedelta(days=6), datetime.min.time())
+    end_7d = datetime.combine(today, datetime.max.time())
+
+    # Fetch 7 days of invoices + items in 2 queries instead of 14
+    week_invoices = (
+        db.query(Invoice)
+        .options(joinedload(Invoice.items))
+        .filter(
+            Invoice.created_at >= start_7d,
+            Invoice.created_at <= end_7d,
+            Invoice.user_id == user_id,
+        )
+        .all()
+    )
+
+    by_day = {}
+    for inv in week_invoices:
+        d = inv.created_at.date()
+        by_day.setdefault(d, []).append(inv)
+
     points = []
     for i in range(6, -1, -1):
         target_date = today - timedelta(days=i)
-        day_start = datetime.combine(target_date, datetime.min.time())
-        day_end = datetime.combine(target_date, datetime.max.time())
-        
-        day_invoices = db.query(Invoice).filter(
-            Invoice.created_at >= day_start,
-            Invoice.created_at <= day_end,
-            Invoice.user_id == user_id
-        ).all()
+        day_invoices = by_day.get(target_date, [])
         gross_revenue = sum(inv.total_amount for inv in day_invoices)
-        
-        day_inv_ids = [inv.id for inv in day_invoices]
-        day_items = db.query(InvoiceItem).filter(InvoiceItem.invoice_id.in_(day_inv_ids)).all() if day_inv_ids else []
-        
-        net_profit = sum((item.unit_rate - _get_item_cost(item)) * item.quantity - _get_item_disc(item) for item in day_items)
+        net_profit = sum(
+            (item.unit_rate - _get_item_cost(item)) * item.quantity - _get_item_disc(item)
+            for inv in day_invoices
+            for item in inv.items
+        )
         net_profit = max(0.0, net_profit)
-        
         margin_percent = round((net_profit / gross_revenue * 100), 1) if gross_revenue > 0 else 0.0
-        
+
         points.append(
             ProfitAnalyticsPoint(
                 label=target_date.strftime("%a"),
                 gross_revenue=round(gross_revenue, 2),
                 net_profit=round(net_profit, 2),
                 prior_revenue=0.0,
-                margin_percent=margin_percent
+                margin_percent=margin_percent,
             )
         )
     return points
 
 def get_category_margins(db: Session, user_id: int = 1) -> list[CategoryMargin]:
-    categories = [
-        "Staples & Grains",
-        "Edible Oils",
-        "Beverages & Dairy",
-        "Personal Care",
-        "Snacks & Confectionery"
-    ]
-    
-    results = []
-    for cat in categories:
-        items = db.query(InvoiceItem).join(
-            Invoice, InvoiceItem.invoice_id == Invoice.id
-        ).join(
-            Product, InvoiceItem.product_id == Product.id
-        ).filter(
-            Product.category == cat,
-            Invoice.user_id == user_id
-        ).all()
+    rows = (
+        db.query(
+            Product.category.label("category"),
+            func.coalesce(func.sum(InvoiceItem.quantity), 0.0).label("items_sold"),
+            func.coalesce(func.sum(InvoiceItem.total_amount), 0.0).label("revenue"),
+            func.coalesce(func.sum(InvoiceItem.landed_cost * InvoiceItem.quantity), 0.0).label("cogs"),
+            func.coalesce(func.sum((InvoiceItem.unit_rate - InvoiceItem.landed_cost) * InvoiceItem.quantity), 0.0).label("gross_profit"),
+        )
+        .join(Invoice, InvoiceItem.invoice_id == Invoice.id)
+        .join(Product, InvoiceItem.product_id == Product.id)
+        .filter(Invoice.user_id == user_id)
+        .group_by(Product.category)
+        .all()
+    )
 
-        items_sold = sum(i.quantity for i in items)
-        revenue = sum(i.total_amount for i in items)
-        cogs = sum(_get_item_cost(i) * i.quantity for i in items)
-        gross_profit = sum((i.unit_rate - _get_item_cost(i)) * i.quantity - _get_item_disc(i) for i in items)
-        gross_profit = max(0.0, gross_profit)
+    results = []
+    for row in rows:
+        revenue = float(row.revenue or 0.0)
+        gross_profit = max(0.0, float(row.gross_profit or 0.0))
         margin = round((gross_profit / revenue * 100), 1) if revenue > 0 else 0.0
-        
         results.append(
             CategoryMargin(
-                category=cat,
-                items_sold=round(items_sold, 1),
+                category=row.category or "General",
+                items_sold=round(float(row.items_sold or 0.0), 1),
                 revenue=round(revenue, 2),
-                cogs=round(cogs, 2),
+                cogs=round(float(row.cogs or 0.0), 2),
                 gross_profit=round(gross_profit, 2),
-                margin_percent=margin
+                margin_percent=margin,
             )
         )
     return results
@@ -233,7 +250,11 @@ def get_invoice_profit_summaries(
     product_id: Optional[int] = None,
     user_id: int = 1
 ) -> List[InvoiceProfitSummary]:
-    query = db.query(Invoice).filter(Invoice.user_id == user_id)
+    query = (
+        db.query(Invoice)
+        .options(joinedload(Invoice.items), joinedload(Invoice.shop))
+        .filter(Invoice.user_id == user_id)
+    )
     if start_date:
         query = query.filter(Invoice.created_at >= start_date)
     if end_date:
@@ -241,7 +262,7 @@ def get_invoice_profit_summaries(
     if shop_id:
         query = query.filter(Invoice.shop_id == shop_id)
         
-    invoices = query.order_by(Invoice.created_at.desc()).all()
+    invoices = query.order_by(Invoice.created_at.desc(), Invoice.id.desc()).all()
     summaries = []
     
     for inv in invoices:

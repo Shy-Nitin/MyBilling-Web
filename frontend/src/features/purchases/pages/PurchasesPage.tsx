@@ -1,27 +1,33 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Truck, Building2, Wallet, Calendar, FileText, Edit2, Trash2, Loader2, AlertTriangle } from "lucide-react";
 import { MetricCard } from "../../../components/common/MetricCard";
 import { AddVendorModal } from "../components/AddVendorModal";
 import { NewGrnModal } from "../components/NewGrnModal";
 import { RecordSupplierPaymentModal } from "../components/RecordSupplierPaymentModal";
 import { Modal } from "../../../components/common/Modal";
+import { ConfirmDialog } from "../../../components/common/ConfirmDialog";
+import { MyBillingLoader } from "../../../components/common/MyBillingLoader";
 import {
   purchaseService,
   CreateGrnPayload,
   CreateSupplierPayload,
 } from "../services/purchaseService";
 import { productService } from "../../products/services/productService";
-import { Supplier, Product, PurchaseOrder } from "../../../types";
+import { Supplier, PurchaseOrder } from "../../../types";
 import { formatCurrency, formatDate } from "../../../lib/formatters";
 import { StatusBadge } from "../../../components/common/StatusBadge";
+import { useAuth } from "../../../context/AuthContext";
+import { getTenantKey } from "../../../lib/queryClient";
 
 export const PurchasesPage: React.FC = () => {
+  const { user, activeWorkspace } = useAuth();
+  const tenantKey = getTenantKey(user, activeWorkspace);
+  const queryClient = useQueryClient();
+
   const [activeTab, setActiveTab] = useState<"grn" | "suppliers">("grn");
-  const [purchases, setPurchases] = useState<PurchaseOrder[]>([]);
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Modals
   const [isVendorModalOpen, setIsVendorModalOpen] = useState(false);
@@ -35,37 +41,52 @@ export const PurchasesPage: React.FC = () => {
   const [supplierToDelete, setSupplierToDelete] = useState<Supplier | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  const { data: purchases = [], isLoading: loadingPurchases } = useQuery({
+    queryKey: ["purchases", tenantKey],
+    queryFn: () => purchaseService.getPurchases(),
+    staleTime: 3 * 60_000,
+    gcTime: 10 * 60_000,
+  });
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [pos, supps, prods] = await Promise.all([
-        purchaseService.getPurchases(),
-        purchaseService.getSuppliers(),
-        productService.getProducts(),
-      ]);
-      setPurchases(pos);
-      setSuppliers(supps);
-      setProducts(prods);
-    } catch (err) {
-      console.error("Failed to load purchase data", err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { data: suppliers = [], isLoading: loadingSuppliers } = useQuery({
+    queryKey: ["suppliers", tenantKey],
+    queryFn: () => purchaseService.getSuppliers(),
+    staleTime: 3 * 60_000,
+    gcTime: 10 * 60_000,
+  });
+
+  const { data: products = [] } = useQuery({
+    queryKey: ["products", tenantKey],
+    queryFn: () => productService.getProducts(),
+    staleTime: 4 * 60_000,
+    gcTime: 10 * 60_000,
+  });
+
+  const invalidatePurchasesFlow = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["purchases", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["suppliers", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["products", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["valuation", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["ledger", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["ledgerSummary", tenantKey] }),
+    ]);
 
   const handleSaveVendor = async (payload: CreateSupplierPayload) => {
     if (editSupplier) {
-      await purchaseService.updateSupplier(editSupplier.id, payload);
+      const updated = await purchaseService.updateSupplier(editSupplier.id, payload);
+      queryClient.setQueryData<Supplier[]>(["suppliers", tenantKey], (prev) =>
+        prev ? prev.map((s) => (s.id === updated.id ? updated : s)) : [updated]
+      );
     } else {
-      await purchaseService.createSupplier(payload);
+      const created = await purchaseService.createSupplier(payload);
+      queryClient.setQueryData<Supplier[]>(["suppliers", tenantKey], (prev) =>
+        prev ? [created, ...prev] : [created]
+      );
     }
     setEditSupplier(null);
     setIsVendorModalOpen(false);
-    loadData();
+    await invalidatePurchasesFlow();
   };
 
   const handleDeleteVendor = async () => {
@@ -76,9 +97,10 @@ export const PurchasesPage: React.FC = () => {
       setNotice(res.message);
       setTimeout(() => setNotice(null), 6000);
       setSupplierToDelete(null);
-      loadData();
+      await invalidatePurchasesFlow();
     } catch (err: any) {
-      alert(err?.message || "Failed to delete supplier.");
+      setSupplierToDelete(null);
+      setErrorMessage(err?.message || "Failed to delete supplier.");
     } finally {
       setIsDeleting(false);
     }
@@ -92,7 +114,7 @@ export const PurchasesPage: React.FC = () => {
     }
     setEditPurchase(null);
     setIsGrnModalOpen(false);
-    loadData();
+    await invalidatePurchasesFlow();
   };
 
   const handleDeletePurchase = async () => {
@@ -103,9 +125,10 @@ export const PurchasesPage: React.FC = () => {
       setNotice(res.message);
       setTimeout(() => setNotice(null), 6000);
       setPurchaseToDelete(null);
-      loadData();
+      await invalidatePurchasesFlow();
     } catch (err: any) {
-      alert(err?.message || "Failed to delete purchase order.");
+      setPurchaseToDelete(null);
+      setErrorMessage(err?.message || "Failed to delete purchase order.");
     } finally {
       setIsDeleting(false);
     }
@@ -118,8 +141,12 @@ export const PurchasesPage: React.FC = () => {
     notes?: string
   ) => {
     await purchaseService.paySupplier(supplierId, amount, paymentMode, notes);
-    loadData();
+    await invalidatePurchasesFlow();
   };
+
+  if ((loadingPurchases || loadingSuppliers) && purchases.length === 0 && suppliers.length === 0) {
+    return <MyBillingLoader message="Loading purchase orders & vendors..." />;
+  }
 
   const totalPayable = suppliers.reduce((sum, s) => sum + s.outstanding_balance, 0);
 
@@ -521,6 +548,16 @@ export const PurchasesPage: React.FC = () => {
           </div>
         </Modal>
       )}
+
+      <ConfirmDialog
+        isOpen={!!errorMessage}
+        onClose={() => setErrorMessage(null)}
+        title="Action Failed"
+        message={errorMessage || ""}
+        confirmText="OK"
+        variant="danger"
+        hideCancel
+      />
     </div>
   );
 };

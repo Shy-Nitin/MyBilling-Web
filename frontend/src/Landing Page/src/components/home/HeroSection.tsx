@@ -25,7 +25,7 @@ export function HeroSection() {
 
   return (
     <section
-      className="relative w-full pt-12 pb-24 lg:pt-16 lg:pb-32 px-margin overflow-hidden bg-gradient-to-b from-surface via-surface to-canvas-bg"
+      className="relative w-full pt-24 pb-24 lg:pt-28 lg:pb-32 px-margin overflow-hidden bg-gradient-to-b from-surface via-surface to-canvas-bg"
       id="hero"
     >
       <div
@@ -49,7 +49,7 @@ export function HeroSection() {
 
       <div className="max-w-7xl mx-auto flex flex-col items-center text-center">
         {/* Top Announcement Badge */}
-        <div className="inline-flex items-center gap-space-xs px-3.5 py-1.5 rounded-full bg-surface-card shadow-sm hover:shadow-md transition-all duration-300 mb-6 group cursor-pointer border border-tertiary-fixed-dim/30 hover:border-primary/40 relative">
+        <div className="inline-flex items-center gap-space-xs px-3.5 py-1.5 rounded-full bg-surface-card shadow-sm hover:shadow-md transition-all duration-300 mb-6 group cursor-pointer border border-tertiary-fixed-dim/30 hover:border-primary/40 relative max-w-full">
           <span className="absolute -inset-0.5 rounded-full bg-gradient-to-r from-tertiary-fixed-dim/20 via-primary/10 to-accent-violet-light/20 blur-[2px] opacity-75 group-hover:opacity-100 transition-opacity pointer-events-none" />
           <span className="relative flex h-2 w-2">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-tertiary-fixed-dim opacity-75" />

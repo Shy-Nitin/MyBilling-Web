@@ -19,11 +19,14 @@ def create_db_engine(url: str, is_secure: bool = False):
     if norm_url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
     else:
-        # Supabase PostgreSQL / Vercel Serverless connection pooling configuration
-        # For serverless functions or Supabase pooler (port 6543), avoid holding exhausted connection pools
-        engine_kwargs["pool_recycle"] = 300
+        # Supabase PostgreSQL / Vercel Serverless connection pooling:
+        # Supavisor transaction pooler (6543) supports persistent warm-Lambda reuse via a tiny QueuePool,
+        # avoiding 1-2.5s TCP/TLS/SCRAM handshake overhead per request.
+        engine_kwargs["pool_recycle"] = 120
         if is_secure or ":6543" in norm_url:
-            engine_kwargs["poolclass"] = NullPool
+            engine_kwargs["poolclass"] = QueuePool
+            engine_kwargs["pool_size"] = 2
+            engine_kwargs["max_overflow"] = 2
         else:
             engine_kwargs["pool_size"] = 5
             engine_kwargs["max_overflow"] = 2

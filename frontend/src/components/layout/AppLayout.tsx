@@ -1,9 +1,8 @@
 import React, { useState } from "react";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
-import { HotkeyDock } from "./HotkeyDock";
 import { useAuth } from "@/context/AuthContext";
-import { apiClient } from "@/services/api/apiClient";
+import { queryClient } from "@/lib/queryClient";
 import { ArrowLeft, UserCircle2 } from "lucide-react";
 
 interface AppLayoutProps {
@@ -23,15 +22,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [playfulMode, setPlayfulMode] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [refreshTick, setRefreshTick] = useState(0);
 
-  const handleRefresh = () => {
+  const handleRefresh = async () => {
     setIsRefreshing(true);
-    apiClient.clearCache();
-    setRefreshTick((t) => t + 1);
-    setTimeout(() => {
-      setIsRefreshing(false);
-    }, 350);
+    await queryClient.invalidateQueries();
+    setIsRefreshing(false);
   };
 
   const handleExitWorkspace = () => {
@@ -91,14 +86,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
             </div>
           )}
 
-          <div key={`${activeWorkspace?.id ?? user?.id ?? "self"}-${refreshTick}`}>
+          <div key={`${activeWorkspace?.id ?? user?.id ?? "self"}`}>
             {children}
           </div>
         </main>
       </div>
-
-      {/* Domain POS Hotkey Dock */}
-      <HotkeyDock />
     </div>
   );
 };

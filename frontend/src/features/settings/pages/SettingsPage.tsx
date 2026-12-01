@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Save,
   Settings as SettingsIcon,
@@ -21,20 +22,29 @@ import {
 import { LiveInvoicePreview } from "../components/LiveInvoicePreview";
 import { UpiQrCode } from "../../../components/common/UpiQrCode";
 import { Modal } from "../../../components/common/Modal";
+import { ConfirmDialog } from "../../../components/common/ConfirmDialog";
+import { MyBillingLoader } from "../../../components/common/MyBillingLoader";
 import { settingsService, MobileImportPreview } from "../services/settingsService";
-import { SystemSettings, BackupInfo } from "../../../types";
+import { SystemSettings } from "../../../types";
 import { formatCurrency } from "../../../lib/formatters";
+import { useAuth } from "../../../context/AuthContext";
+import { getTenantKey } from "../../../lib/queryClient";
 
 export const SettingsPage: React.FC = () => {
+  const { user, activeWorkspace } = useAuth();
+  const tenantKey = getTenantKey(user, activeWorkspace);
+  const queryClient = useQueryClient();
+  const isMasterAdmin = user?.role === "master_admin";
+
   const [activeTab, setActiveTab] = useState<
     "bill_studio" | "upi_settings" | "data_transfer" | "backup_restore" | "governance"
   >("bill_studio");
 
   const [activeFormatTab, setActiveFormatTab] = useState<"80mm" | "50mm" | "a4">("80mm");
   const [settings, setSettings] = useState<SystemSettings | null>(null);
-  const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // ==========================================
   // MOBILE DATA IMPORT / EXPORT STATE
@@ -54,10 +64,11 @@ export const SettingsPage: React.FC = () => {
   // ==========================================
   // DATABASE BACKUP & RESTORE STATE
   // ==========================================
-  const [backups, setBackups] = useState<BackupInfo[]>([]);
-  const [loadingBackups, setLoadingBackups] = useState(false);
   const [isCreatingBackup, setIsCreatingBackup] = useState(false);
+  const [downloadingFilename, setDownloadingFilename] = useState<string | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [backupToDelete, setBackupToDelete] = useState<string | null>(null);
+  const [isDeletingBackup, setIsDeletingBackup] = useState(false);
 
   // Restore Modal State
   const [restoreTargetFilename, setRestoreTargetFilename] = useState<string | null>(null);
@@ -66,39 +77,30 @@ export const SettingsPage: React.FC = () => {
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
   const dbUploadRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    loadSettings();
-  }, []);
+  const { data: fetchedSettings, isLoading: loading } = useQuery({
+    queryKey: ["settings", tenantKey],
+    queryFn: () => settingsService.getSettings(),
+    staleTime: 5 * 60_000,
+    gcTime: 15 * 60_000,
+  });
 
   useEffect(() => {
-    if (activeTab === "backup_restore") {
-      loadBackups();
+    if (fetchedSettings) {
+      setSettings(fetchedSettings);
     }
-  }, [activeTab]);
+  }, [fetchedSettings]);
 
-  const loadSettings = async () => {
-    try {
-      setLoading(true);
-      const data = await settingsService.getSettings();
-      setSettings(data);
-    } catch (err) {
-      console.error("Failed to load settings", err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadBackups = async () => {
-    try {
-      setLoadingBackups(true);
-      const list = await settingsService.listBackups();
-      setBackups(list);
-    } catch (err) {
-      console.error("Failed to list backups", err);
-    } finally {
-      setLoadingBackups(false);
-    }
-  };
+  const {
+    data: backups = [],
+    isLoading: loadingBackups,
+    refetch: refetchBackups,
+  } = useQuery({
+    queryKey: ["backups", tenantKey],
+    queryFn: () => settingsService.listBackups(),
+    enabled: activeTab === "backup_restore" && isMasterAdmin,
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
+  });
 
   const handleSave = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -108,10 +110,12 @@ export const SettingsPage: React.FC = () => {
       setIsSaving(true);
       const updated = await settingsService.updateSettings(settings);
       setSettings(updated);
+      queryClient.setQueryData(["settings", tenantKey], updated);
+      await queryClient.invalidateQueries({ queryKey: ["settings", tenantKey] });
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2500);
     } catch (err: any) {
-      alert(`Failed to save settings: ${err.message || err}`);
+      setErrorMessage(`Failed to save settings: ${err.message || err}`);
     } finally {
       setIsSaving(false);
     }
@@ -140,7 +144,7 @@ export const SettingsPage: React.FC = () => {
       const preview = await settingsService.previewMobileImport(file);
       setImportPreview(preview);
     } catch (err: any) {
-      alert(`Validation error in JSON file: ${err?.message || err}`);
+      setErrorMessage(`Validation error in JSON file: ${err?.message || err}`);
       setImportFile(null);
       setImportPreview(null);
     } finally {
@@ -159,8 +163,13 @@ export const SettingsPage: React.FC = () => {
       setImportFile(null);
       setImportPreview(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["products", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["shops", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["categories", tenantKey] }),
+      ]);
     } catch (err: any) {
-      alert(`Import failed: ${err?.message || err}`);
+      setErrorMessage(`Import failed: ${err?.message || err}`);
     } finally {
       setIsImporting(false);
     }
@@ -175,21 +184,37 @@ export const SettingsPage: React.FC = () => {
       const newBackup = await settingsService.createBackup();
       setBackupNotice(`Created backup: ${newBackup.filename} (${newBackup.size_kb} KB)`);
       setTimeout(() => setBackupNotice(null), 6000);
-      loadBackups();
+      await queryClient.invalidateQueries({ queryKey: ["backups", tenantKey] });
     } catch (err: any) {
-      alert(`Backup failed: ${err?.message || err}`);
+      setErrorMessage(`Backup failed: ${err?.message || err}`);
     } finally {
       setIsCreatingBackup(false);
     }
   };
 
-  const handleDeleteBackup = async (filename: string) => {
-    if (!confirm(`Delete backup file '${filename}'?`)) return;
+  const handleDownloadBackup = async (filename: string) => {
     try {
-      await settingsService.deleteBackup(filename);
-      loadBackups();
+      setDownloadingFilename(filename);
+      await settingsService.downloadBackupFile(filename);
     } catch (err: any) {
-      alert(err?.message || "Failed to delete backup.");
+      setErrorMessage(`Download failed: ${err?.message || err}`);
+    } finally {
+      setDownloadingFilename(null);
+    }
+  };
+
+  const handleConfirmDeleteBackup = async () => {
+    if (!backupToDelete) return;
+    try {
+      setIsDeletingBackup(true);
+      await settingsService.deleteBackup(backupToDelete);
+      setBackupToDelete(null);
+      await queryClient.invalidateQueries({ queryKey: ["backups", tenantKey] });
+    } catch (err: any) {
+      setBackupToDelete(null);
+      setErrorMessage(err?.message || "Failed to delete backup.");
+    } finally {
+      setIsDeletingBackup(false);
     }
   };
 
@@ -205,6 +230,7 @@ export const SettingsPage: React.FC = () => {
     setUploadedDbFile(file);
     setRestoreTargetFilename(null);
     setIsRestoreModalOpen(true);
+    if (dbUploadRef.current) dbUploadRef.current.value = "";
   };
 
   const handleConfirmRestore = async () => {
@@ -218,22 +244,20 @@ export const SettingsPage: React.FC = () => {
       setBackupNotice(
         `Database successfully restored! (${res.tables_restored} tables reloaded). Safety snapshot saved: ${res.safety_snapshot}`
       );
-      loadBackups();
-      loadSettings();
+      await queryClient.invalidateQueries();
     } catch (err: any) {
-      alert(`Restore failed: ${err?.message || err}`);
+      setIsRestoreModalOpen(false);
+      setErrorMessage(`Restore failed: ${err?.message || err}`);
     } finally {
       setIsRestoring(false);
     }
   };
 
-  if (loading || !settings) {
-    return (
-      <div className="py-20 text-center text-secondary font-mono text-xs">
-        Loading system governance parameters...
-      </div>
-    );
+  if (loading && !settings) {
+    return <MyBillingLoader message="Loading system governance parameters..." />;
   }
+
+  if (!settings) return null;
 
   return (
     <div className="flex flex-col w-full gap-space-lg">
@@ -279,18 +303,20 @@ export const SettingsPage: React.FC = () => {
             <span>Mobile JSON Data Transfer</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab("backup_restore")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors border ${
-              activeTab === "backup_restore"
-                ? "bg-primary-container text-white border-primary"
-                : "bg-surface-container-low text-slate-700 border-slate-200/60 hover:bg-surface-container"
-            }`}
-          >
-            <Database className="w-3.5 h-3.5 text-indigo-700" />
-            <span>Database Backup & Restore</span>
-          </button>
+          {isMasterAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("backup_restore")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors border ${
+                activeTab === "backup_restore"
+                  ? "bg-primary-container text-white border-primary"
+                  : "bg-surface-container-low text-slate-700 border-slate-200/60 hover:bg-surface-container"
+              }`}
+            >
+              <Database className="w-3.5 h-3.5 text-indigo-700" />
+              <span>Database Backup & Restore</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -829,7 +855,7 @@ export const SettingsPage: React.FC = () => {
       {/* ========================================================================= */}
       {/* TAB 4: COMPLETE DATABASE BACKUP & RESTORE (SECTION 14)                    */}
       {/* ========================================================================= */}
-      {activeTab === "backup_restore" && (
+      {activeTab === "backup_restore" && isMasterAdmin && (
         <div className="flex flex-col gap-space-lg">
           {/* Top Banner & Action */}
           <div className="bg-surface-container-lowest p-space-xl rounded-xl shadow-sm border border-slate-200/70 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -901,7 +927,7 @@ export const SettingsPage: React.FC = () => {
               </span>
               <button
                 type="button"
-                onClick={loadBackups}
+                onClick={() => refetchBackups()}
                 className="p-1 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition-colors"
                 title="Refresh Backups List"
               >
@@ -961,14 +987,19 @@ export const SettingsPage: React.FC = () => {
                         </td>
                         <td className="py-2.5 px-4 text-right">
                           <div className="inline-flex items-center gap-2 justify-end">
-                            <a
-                              href={settingsService.getBackupDownloadUrl(b.filename)}
-                              download={b.filename}
-                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-semibold flex items-center gap-1 transition-colors"
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadBackup(b.filename)}
+                              disabled={downloadingFilename === b.filename}
+                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-semibold flex items-center gap-1 transition-colors disabled:opacity-60"
                             >
-                              <Download className="w-3.5 h-3.5" />
-                              <span>Download</span>
-                            </a>
+                              {downloadingFilename === b.filename ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Download className="w-3.5 h-3.5" />
+                              )}
+                              <span>{downloadingFilename === b.filename ? "Downloading..." : "Download"}</span>
+                            </button>
 
                             <button
                               type="button"
@@ -981,7 +1012,7 @@ export const SettingsPage: React.FC = () => {
 
                             <button
                               type="button"
-                              onClick={() => handleDeleteBackup(b.filename)}
+                              onClick={() => setBackupToDelete(b.filename)}
                               className="p-1 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-50 transition-colors"
                               title="Delete Backup"
                             >
@@ -1101,7 +1132,7 @@ export const SettingsPage: React.FC = () => {
                   Audio Feedback on Barcode Scan
                 </span>
                 <span className="text-slate-500">
-                  Emit cashier register sound beep upon barcode or hotkey trigger.
+                  Emit cashier register sound beep upon barcode scan.
                 </span>
               </div>
               <input
@@ -1192,6 +1223,28 @@ export const SettingsPage: React.FC = () => {
           </div>
         </Modal>
       )}
+
+      <ConfirmDialog
+        isOpen={!!backupToDelete}
+        onClose={() => setBackupToDelete(null)}
+        onConfirm={handleConfirmDeleteBackup}
+        title="Delete Backup Snapshot?"
+        subtitle="Permanent snapshot removal."
+        message={`Are you sure you want to delete backup file '${backupToDelete}'?`}
+        confirmText="Delete Snapshot"
+        variant="danger"
+        isLoading={isDeletingBackup}
+      />
+
+      <ConfirmDialog
+        isOpen={!!errorMessage}
+        onClose={() => setErrorMessage(null)}
+        title="Operation Failed"
+        message={errorMessage || ""}
+        confirmText="OK"
+        variant="danger"
+        hideCancel
+      />
     </div>
   );
 };

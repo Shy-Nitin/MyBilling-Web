@@ -53,7 +53,7 @@ export const BillItemsTable: React.FC<BillItemsTableProps> = ({
       <div className="py-12 px-4 text-center bg-slate-50/60 rounded-xl border border-dashed border-slate-300">
         <p className="font-semibold text-slate-700 text-sm">Cart is currently empty</p>
         <p className="text-xs text-slate-500 mt-1">
-          Click any product on the left or scan barcode [F1] to add line items.
+          Click any product on the left or scan barcode to add line items.
         </p>
       </div>
     );

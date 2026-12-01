@@ -2,7 +2,7 @@ import time
 from datetime import datetime, timedelta
 from threading import Lock
 from fastapi import APIRouter, Depends, HTTPException, Response, Header, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional, Dict
 from backend.app.core.database import get_db
 from backend.app.models.invoice import Invoice
@@ -85,7 +85,7 @@ def get_invoices(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    query = db.query(Invoice).filter(Invoice.user_id == current_user.id)
+    query = db.query(Invoice).options(joinedload(Invoice.items)).filter(Invoice.user_id == current_user.id)
     if shop_id:
         query = query.filter(Invoice.shop_id == shop_id)
 
@@ -137,7 +137,7 @@ def get_invoices(
             except ValueError:
                 pass
 
-    return query.order_by(Invoice.created_at.desc()).offset(skip).limit(limit).all()
+    return query.order_by(Invoice.created_at.desc(), Invoice.id.desc()).offset(skip).limit(limit).all()
 
 @router.get("/invoices/{invoice_id}", response_model=InvoiceResponse)
 def get_invoice_by_id(

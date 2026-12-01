@@ -30,9 +30,6 @@ export const Header: React.FC<HeaderProps> = ({
             placeholder="Search inventory, invoices, shops..."
             className="w-full bg-transparent border-0 p-0 text-on-surface font-body-sm text-body-sm placeholder:text-on-surface-variant focus:outline-none focus:ring-0"
           />
-          <kbd className="font-mono text-[10px] bg-surface-container text-on-surface-variant px-1.5 py-0.5 rounded shadow-xs select-none">
-            Alt+K
-          </kbd>
         </div>
       </div>
 
@@ -77,9 +74,6 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <PlusCircle className="w-4 h-4" />
           <span>Let's Cook</span>
-          <kbd className="font-mono text-[10px] bg-primary/40 text-on-primary px-1.5 py-0.5 rounded ml-space-xs">
-            F9
-          </kbd>
         </button>
       </div>
     </header>

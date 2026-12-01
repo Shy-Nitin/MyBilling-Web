@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime
@@ -25,33 +26,35 @@ def list_ledger_entries(
         query = query.filter(LedgerEntry.account_type == account_type)
     if reference_type and reference_type != "All":
         query = query.filter(LedgerEntry.reference_type == reference_type)
-    return query.order_by(LedgerEntry.transaction_date.desc()).limit(limit).all()
+    return query.order_by(LedgerEntry.transaction_date.desc(), LedgerEntry.id.desc()).limit(limit).all()
 
 @router.get("/summary")
 def get_ledger_summary(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    entries = db.query(LedgerEntry).filter(LedgerEntry.user_id == current_user.id).all()
-    
-    # Calculate cash on hand & bank balances
-    cash_debits = sum(e.debit_amount for e in entries if e.account_type == "CASH")
-    cash_credits = sum(e.credit_amount for e in entries if e.account_type == "CASH")
-    cash_in_drawer = cash_debits - cash_credits
+    ledger_rows = (
+        db.query(
+            LedgerEntry.account_type,
+            func.coalesce(func.sum(LedgerEntry.debit_amount), 0.0).label("debits"),
+            func.coalesce(func.sum(LedgerEntry.credit_amount), 0.0).label("credits"),
+        )
+        .filter(LedgerEntry.user_id == current_user.id, LedgerEntry.account_type.in_(["CASH", "BANK"]))
+        .group_by(LedgerEntry.account_type)
+        .all()
+    )
+    balances = {row.account_type: float(row.debits or 0.0) - float(row.credits or 0.0) for row in ledger_rows}
+    cash_in_drawer = balances.get("CASH", 0.0)
+    bank_balance = balances.get("BANK", 0.0)
 
-    bank_debits = sum(e.debit_amount for e in entries if e.account_type == "BANK")
-    bank_credits = sum(e.credit_amount for e in entries if e.account_type == "BANK")
-    bank_balance = bank_debits - bank_credits
-
-    # Receivables & Payables
-    total_receivable = sum(s.current_balance for s in db.query(Shop).filter(Shop.user_id == current_user.id).all())
-    total_payable = sum(sup.outstanding_balance for sup in db.query(Supplier).filter(Supplier.user_id == current_user.id).all())
+    total_receivable = db.query(func.coalesce(func.sum(Shop.current_balance), 0.0)).filter(Shop.user_id == current_user.id).scalar() or 0.0
+    total_payable = db.query(func.coalesce(func.sum(Supplier.outstanding_balance), 0.0)).filter(Supplier.user_id == current_user.id).scalar() or 0.0
 
     return {
         "cash_in_drawer": round(max(0.0, cash_in_drawer), 2),
         "bank_balance": round(max(0.0, bank_balance), 2),
-        "total_receivables": round(total_receivable, 2),
-        "total_payables": round(total_payable, 2),
+        "total_receivables": round(float(total_receivable), 2),
+        "total_payables": round(float(total_payable), 2),
     }
 
 @router.post("", response_model=LedgerEntryResponse)

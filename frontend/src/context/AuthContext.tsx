@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { apiClient, setAuthToken, setOnUnauthorized, setActiveTenantUserId } from "../services/api/apiClient";
+import { queryClient } from "../lib/queryClient";
 
 export interface User {
   id: number;
@@ -54,10 +55,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setActiveTenantUserId(null);
       setActiveWorkspace(null);
       localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+      queryClient.clear();
     } else if (user?.role === "master_admin") {
       setActiveTenantUserId(targetUser.id);
       setActiveWorkspace(targetUser);
       localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(targetUser));
+      queryClient.clear();
     }
   }, [user]);
 
@@ -69,6 +72,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setActiveWorkspace(null);
       localStorage.removeItem(WORKSPACE_STORAGE_KEY);
     }
+    queryClient.clear();
   }, []);
 
   const logout = useCallback(async () => {
@@ -81,6 +85,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setActiveWorkspace(null);
       localStorage.removeItem(WORKSPACE_STORAGE_KEY);
       apiClient.clearCache();
+      queryClient.clear();
       setAuthToken(null);
       setUser(null);
     }

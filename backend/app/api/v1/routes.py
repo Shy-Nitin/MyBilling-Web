@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List
 from backend.app.core.database import get_db
@@ -15,21 +16,26 @@ def get_routes(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    routes = db.query(Route).filter(Route.user_id == current_user.id).order_by(Route.name.asc()).all()
-    results = []
-    for r in routes:
-        count = db.query(Shop).filter(Shop.route_id == r.id, Shop.user_id == current_user.id).count()
-        resp = RouteResponse(
+    rows = (
+        db.query(Route, func.count(Shop.id).label("shop_count"))
+        .outerjoin(Shop, (Shop.route_id == Route.id) & (Shop.user_id == current_user.id))
+        .filter(Route.user_id == current_user.id)
+        .group_by(Route.id)
+        .order_by(Route.id.desc())
+        .all()
+    )
+    return [
+        RouteResponse(
             id=r.id,
             name=r.name,
             code=r.code,
             description=r.description,
             is_active=r.is_active,
             created_at=r.created_at,
-            shop_count=count
+            shop_count=int(shop_count or 0),
         )
-        results.append(resp)
-    return results
+        for r, shop_count in rows
+    ]
 
 @router.post("", response_model=RouteResponse)
 def create_route(

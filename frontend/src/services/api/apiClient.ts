@@ -9,14 +9,8 @@ let activeTenantUserId: number | null = (() => {
 let onUnauthorizedCallback: (() => void) | null = null;
 let refreshPromise: Promise<{ access_token: string; user?: any }> | null = null;
 
-// Lightweight in-memory GET cache with 30s TTL + in-flight deduplication
-interface CacheEntry<T> {
-  data: T;
-  timestamp: number;
-}
-const getCache = new Map<string, CacheEntry<any>>();
+// In-flight GET request deduplication (TanStack Query owns response caching)
 const inFlightRequests = new Map<string, Promise<any>>();
-const CACHE_TTL_MS = 30_000; // 30 seconds
 
 export const setAuthToken = (token: string | null) => {
   inMemoryAccessToken = token;
@@ -33,7 +27,6 @@ export const setActiveTenantUserId = (userId: number | null) => {
       localStorage.removeItem("mybilling_active_tenant_user_id");
     }
   }
-  getCache.clear();
   inFlightRequests.clear();
 };
 
@@ -205,7 +198,6 @@ class ApiClient {
   }
 
   clearCache() {
-    getCache.clear();
     inFlightRequests.clear();
   }
 
@@ -214,10 +206,6 @@ class ApiClient {
     const cacheKey = `${url}#tenant:${activeTenantUserId || "self"}`;
 
     if (!bypassCache) {
-      const cached = getCache.get(cacheKey);
-      if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-        return cached.data as T;
-      }
       const inFlight = inFlightRequests.get(cacheKey);
       if (inFlight) {
         return inFlight as Promise<T>;
@@ -226,9 +214,7 @@ class ApiClient {
 
     const reqPromise = (async () => {
       try {
-        const data = await this.request<T>(path, { method: "GET" }, params);
-        getCache.set(cacheKey, { data, timestamp: Date.now() });
-        return data;
+        return await this.request<T>(path, { method: "GET" }, params);
       } finally {
         inFlightRequests.delete(cacheKey);
       }

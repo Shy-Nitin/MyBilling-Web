@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from datetime import datetime
 from pydantic import BaseModel
@@ -21,9 +21,13 @@ class SupplierPaymentRequest(BaseModel):
     payment_mode: str = "BANK" # BANK, CASH, CHEQUE
     notes: Optional[str] = None
 
-def _enrich_po(po: PurchaseOrder, db: Session, user_id: int) -> PurchaseOrderResponse:
-    supplier = db.query(Supplier).filter(Supplier.id == po.supplier_id, Supplier.user_id == user_id).first()
-    supplier_name = supplier.name if supplier else "Unknown Supplier"
+def _enrich_po(po: PurchaseOrder, db: Session, user_id: int, supplier_name: Optional[str] = None) -> PurchaseOrderResponse:
+    if supplier_name is None:
+        if po.supplier and po.supplier.user_id == user_id:
+            supplier_name = po.supplier.name
+        else:
+            supplier = db.query(Supplier).filter(Supplier.id == po.supplier_id, Supplier.user_id == user_id).first()
+            supplier_name = supplier.name if supplier else "Unknown Supplier"
     
     items = []
     for it in po.items:
@@ -75,7 +79,7 @@ def list_suppliers(
         query = query.filter((Supplier.name.ilike(pattern)) | (Supplier.contact_person.ilike(pattern)) | (Supplier.phone.ilike(pattern)))
     if status and status.upper() != "ALL":
         query = query.filter(Supplier.status == status)
-    return query.order_by(Supplier.outstanding_balance.desc(), Supplier.name.asc()).all()
+    return query.order_by(Supplier.id.desc()).all()
 
 @router.post("/suppliers", response_model=SupplierResponse)
 def add_supplier(
@@ -156,12 +160,16 @@ def list_purchases(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    query = db.query(PurchaseOrder).filter(PurchaseOrder.user_id == current_user.id)
+    query = (
+        db.query(PurchaseOrder)
+        .options(joinedload(PurchaseOrder.items), joinedload(PurchaseOrder.supplier))
+        .filter(PurchaseOrder.user_id == current_user.id)
+    )
     if supplier_id:
         query = query.filter(PurchaseOrder.supplier_id == supplier_id)
     if status and status.upper() != "ALL":
         query = query.filter(PurchaseOrder.status == status)
-    pos = query.order_by(PurchaseOrder.order_date.desc()).all()
+    pos = query.order_by(PurchaseOrder.order_date.desc(), PurchaseOrder.id.desc()).all()
     return [_enrich_po(po, db, current_user.id) for po in pos]
 
 @router.post("", response_model=PurchaseOrderResponse)

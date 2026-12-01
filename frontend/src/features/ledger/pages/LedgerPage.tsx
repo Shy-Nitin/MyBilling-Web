@@ -1,46 +1,50 @@
-import React, { useState, useEffect } from "react";
-import { Plus, Wallet, Building2, ArrowDownLeft, ArrowUpRight, BookOpen } from "lucide-react";
+import React, { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Plus, Wallet, Building2, ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { MetricCard } from "../../../components/common/MetricCard";
 import { PaymentVoucherModal } from "../components/PaymentVoucherModal";
+import { MyBillingLoader } from "../../../components/common/MyBillingLoader";
 import {
   ledgerService,
-  LedgerSummary,
   CreateVoucherPayload,
 } from "../services/ledgerService";
-import { LedgerEntry } from "../../../types";
 import { formatCurrency, formatDate, formatTime } from "../../../lib/formatters";
+import { useAuth } from "../../../context/AuthContext";
+import { getTenantKey } from "../../../lib/queryClient";
 
 export const LedgerPage: React.FC = () => {
-  const [entries, setEntries] = useState<LedgerEntry[]>([]);
-  const [summary, setSummary] = useState<LedgerSummary | null>(null);
+  const { user, activeWorkspace } = useAuth();
+  const tenantKey = getTenantKey(user, activeWorkspace);
+  const queryClient = useQueryClient();
+
   const [selectedAccount, setSelectedAccount] = useState("All");
   const [isVoucherModalOpen, setIsVoucherModalOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    loadData();
-  }, [selectedAccount]);
+  const { data: entries = [], isLoading: loadingEntries } = useQuery({
+    queryKey: ["ledger", tenantKey, selectedAccount],
+    queryFn: () => ledgerService.getEntries(selectedAccount),
+    staleTime: 2 * 60_000,
+    gcTime: 10 * 60_000,
+  });
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [ents, sum] = await Promise.all([
-        ledgerService.getEntries(selectedAccount),
-        ledgerService.getSummary(),
-      ]);
-      setEntries(ents);
-      setSummary(sum);
-    } catch (err) {
-      console.error("Failed to load ledger data", err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { data: summary } = useQuery({
+    queryKey: ["ledgerSummary", tenantKey],
+    queryFn: () => ledgerService.getSummary(),
+    staleTime: 2 * 60_000,
+    gcTime: 10 * 60_000,
+  });
 
   const handleCreateVoucher = async (payload: CreateVoucherPayload) => {
     await ledgerService.createVoucher(payload);
-    loadData();
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["ledger", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["ledgerSummary", tenantKey] }),
+    ]);
   };
+
+  if (loadingEntries && entries.length === 0 && !summary) {
+    return <MyBillingLoader message="Loading ledger & vouchers..." />;
+  }
 
   const accountFilters = [
     { id: "All", label: "All Journal Entries" },

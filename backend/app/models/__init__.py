@@ -9,6 +9,7 @@ from backend.app.models.ledger import LedgerEntry
 from backend.app.models.settings import SystemSettings
 from backend.app.models.route import Route
 from backend.app.models.category import Category
+from backend.app.models.backup import SystemBackup
 
 __all__ = [
     "User",
@@ -24,4 +25,5 @@ __all__ = [
     "SystemSettings",
     "Route",
     "Category",
+    "SystemBackup",
 ]

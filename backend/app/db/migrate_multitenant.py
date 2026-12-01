@@ -16,6 +16,7 @@ from backend.app.core.security import get_password_hash
 from backend.app.models.user import User
 from backend.app.models.session import UserSession
 from backend.app.models.settings import SystemSettings
+from backend.app.models.backup import SystemBackup
 
 def migrate_multitenant():
     """Ensure multi-tenant tables and user_id columns exist across all business entities."""

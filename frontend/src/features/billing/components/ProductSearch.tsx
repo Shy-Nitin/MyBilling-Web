@@ -25,12 +25,9 @@ export const ProductSearch: React.FC<ProductSearchProps> = ({
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="Scan barcode [F1] or type SKU / item name..."
+          placeholder="Scan barcode or type SKU / item name..."
           className="w-full bg-transparent border-0 p-0 text-on-surface font-body-sm text-body-sm placeholder:text-on-surface-variant focus:outline-none focus:ring-0"
         />
-        <kbd className="font-mono text-[10px] bg-surface-container text-on-surface-variant px-1.5 py-0.5 rounded shadow-2xs select-none">
-          F1
-        </kbd>
       </div>
 
       {/* Category Pills */}

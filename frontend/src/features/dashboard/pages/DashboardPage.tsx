@@ -1,54 +1,49 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { KpiMetricGrid } from "../components/KpiMetricGrid";
 import { SalesPulseChart } from "../components/SalesPulseChart";
 import { RecentInvoicesTable } from "../components/RecentInvoicesTable";
 import { QuickActionsBento } from "../components/QuickActionsBento";
 import { dashboardService } from "../services/dashboardService";
-import { DashboardMetrics } from "../../../types";
 import { MyBillingLoader } from "../../../components/common/MyBillingLoader";
+import { useAuth } from "../../../context/AuthContext";
+import { getTenantKey } from "../../../lib/queryClient";
 
 interface DashboardPageProps {
   onNavigate: (path: string) => void;
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
-  const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { user, activeWorkspace } = useAuth();
+  const tenantKey = getTenantKey(user, activeWorkspace);
   const [dateRange, setDateRange] = useState<"today" | "7d" | "30d">("today");
 
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data: metrics,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ["dashboard", tenantKey, dateRange],
+    queryFn: () => dashboardService.getMetrics(dateRange),
+    staleTime: 45_000,
+    gcTime: 5 * 60_000,
+  });
 
-  useEffect(() => {
-    loadMetrics(dateRange);
-  }, [dateRange]);
-
-  const loadMetrics = async (range: "today" | "7d" | "30d" = dateRange) => {
-    try {
-      setLoading(true);
-      setError(null);
-      const data = await dashboardService.getMetrics(range);
-      setMetrics(data);
-    } catch (err: any) {
-      console.error("Failed to load dashboard metrics", err);
-      setError(err?.message || "Failed to load dashboard metrics. Check backend connection.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (loading && !metrics) {
+  if (isLoading && !metrics) {
     return <MyBillingLoader message="Loading register metrics..." />;
   }
 
   if (error && !metrics) {
+    const errMsg = (error as any)?.message || "Failed to load dashboard metrics. Check backend connection.";
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
         <div className="flex flex-col items-center gap-3 max-w-md text-center p-6 bg-surface-container-lowest border border-error/20 rounded-xl shadow-xs">
           <span className="material-symbols-outlined text-error text-3xl">error_outline</span>
           <span className="font-semibold text-on-surface">Unable to load metrics</span>
-          <p className="text-secondary text-sm">{error}</p>
+          <p className="text-secondary text-sm">{errMsg}</p>
           <button
-            onClick={() => loadMetrics(dateRange)}
+            onClick={() => refetch()}
             className="mt-2 px-4 py-2 bg-primary text-white rounded font-medium text-xs hover:bg-primary/90 transition-colors"
           >
             Retry Connection
@@ -57,6 +52,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
       </div>
     );
   }
+
+  if (!metrics) return null;
 
   return (
     <div className="flex flex-col w-full gap-space-xl">
@@ -135,7 +132,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         invoices={metrics.recent_invoices}
         onViewAll={() => onNavigate("/ledger")}
         onNavigate={onNavigate}
-        onRefresh={() => loadMetrics(dateRange)}
+        onRefresh={() => refetch()}
       />
     </div>
   );

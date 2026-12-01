@@ -19,7 +19,7 @@ def get_categories(
     query = db.query(Category).filter(Category.user_id == current_user.id)
     if active_only:
         query = query.filter(Category.is_active == True)
-    return query.order_by(Category.name.asc()).all()
+    return query.order_by(Category.id.desc()).all()
 
 @router.post("", response_model=CategoryResponse)
 def create_category(

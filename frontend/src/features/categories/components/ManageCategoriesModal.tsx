@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Plus, Edit2, Trash2, Tag, Loader2, Check } from "lucide-react";
 import { Modal } from "../../../components/common/Modal";
+import { ConfirmDialog } from "../../../components/common/ConfirmDialog";
 import { Category } from "../../../types";
 import { categoryService } from "../services/categoryService";
 
@@ -24,6 +25,8 @@ export const ManageCategoriesModal: React.FC<ManageCategoriesModalProps> = ({
   const [editingId, setEditingId] = useState<number | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [categoryToDelete, setCategoryToDelete] = useState<Category | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -78,16 +81,19 @@ export const ManageCategoriesModal: React.FC<ManageCategoriesModalProps> = ({
     }
   };
 
-  const handleDelete = async (cat: Category) => {
-    if (!confirm(`Are you sure you want to delete category '${cat.name}'? Existing products will be safely reassigned to 'General'.`)) {
-      return;
-    }
+  const handleConfirmDelete = async () => {
+    if (!categoryToDelete) return;
     try {
-      await categoryService.deleteCategory(cat.id, "General");
+      setIsDeleting(true);
+      await categoryService.deleteCategory(categoryToDelete.id, "General");
+      setCategoryToDelete(null);
       await loadCategories();
       if (onCategoriesChanged) onCategoriesChanged();
     } catch (err: any) {
-      alert(err?.message || "Failed to delete category.");
+      setCategoryToDelete(null);
+      setError(err?.message || "Failed to delete category.");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -210,7 +216,7 @@ export const ManageCategoriesModal: React.FC<ManageCategoriesModalProps> = ({
                     {c.name.toLowerCase() !== "general" && (
                       <button
                         type="button"
-                        onClick={() => handleDelete(c)}
+                        onClick={() => setCategoryToDelete(c)}
                         className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors"
                         title="Delete Category (Reassigns products to General)"
                       >
@@ -234,6 +240,18 @@ export const ManageCategoriesModal: React.FC<ManageCategoriesModalProps> = ({
           </button>
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={!!categoryToDelete}
+        onClose={() => setCategoryToDelete(null)}
+        onConfirm={handleConfirmDelete}
+        title="Delete Category?"
+        subtitle="Products remain safe and active."
+        message={`Are you sure you want to delete category '${categoryToDelete?.name}'? Existing products in this category will be safely reassigned to 'General'.`}
+        confirmText="Delete Category"
+        variant="danger"
+        isLoading={isDeleting}
+      />
     </Modal>
   );
 };

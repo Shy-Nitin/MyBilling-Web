@@ -60,6 +60,18 @@ export const settingsService = {
     return `/api/v1/backup/download/${encodeURIComponent(filename)}`;
   },
 
+  downloadBackupFile: async (filename: string): Promise<void> => {
+    const blob = await apiClient.downloadBlob(`/backup/download/${encodeURIComponent(filename)}`);
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  },
+
   restoreBackup: async (options: { filename?: string; file?: File }): Promise<any> => {
     if (options.file) {
       const formData = new FormData();

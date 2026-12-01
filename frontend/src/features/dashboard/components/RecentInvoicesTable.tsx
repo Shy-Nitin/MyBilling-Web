@@ -1,10 +1,14 @@
-import React, { useState, useEffect } from "react";
-import { FileText, Printer, Edit2, Trash2, Calendar, Filter, AlertTriangle, Loader2 } from "lucide-react";
+import React, { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { FileText, Printer, Edit2, Trash2, Calendar, AlertTriangle, Loader2 } from "lucide-react";
 import { StatusBadge } from "../../../components/common/StatusBadge";
 import { formatCurrency } from "../../../lib/formatters";
 import { PdfFormatSelectorModal } from "../../../components/common/PdfFormatSelectorModal";
 import { Modal } from "../../../components/common/Modal";
+import { ConfirmDialog } from "../../../components/common/ConfirmDialog";
 import { billingService } from "../../billing/services/billingService";
+import { useAuth } from "../../../context/AuthContext";
+import { getTenantKey } from "../../../lib/queryClient";
 
 interface InvoiceRow {
   id: number;
@@ -30,8 +34,10 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
   onNavigate,
   onRefresh,
 }) => {
-  const [invoices, setInvoices] = useState<InvoiceRow[]>(initialInvoices);
-  const [loading, setLoading] = useState(false);
+  const { user, activeWorkspace } = useAuth();
+  const tenantKey = getTenantKey(user, activeWorkspace);
+  const queryClient = useQueryClient();
+
   const [selectedInvoice, setSelectedInvoice] = useState<{ id: number; num: string } | null>(null);
 
   // Filters
@@ -40,14 +46,19 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
 
-  // Delete invoice modal
+  // Delete invoice modal & feedback
   const [invoiceToDelete, setInvoiceToDelete] = useState<InvoiceRow | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Fetch filtered invoices from backend
-  const fetchFilteredInvoices = async () => {
-    try {
-      setLoading(true);
+  const canFetch = !(datePreset === "custom" && (!startDate || !endDate));
+
+  const { data: invoices = initialInvoices, isLoading: loading } = useQuery({
+    queryKey: ["invoices", tenantKey, statusFilter, datePreset, startDate, endDate],
+    enabled: canFetch,
+    staleTime: 45_000,
+    gcTime: 5 * 60_000,
+    queryFn: async () => {
       const data = await billingService.getInvoices({
         limit: 100,
         status: statusFilter,
@@ -55,31 +66,18 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
         start_date: datePreset === "custom" ? startDate : undefined,
         end_date: datePreset === "custom" ? endDate : undefined,
       });
-
-      const formatted: InvoiceRow[] = data.map((inv) => ({
+      return data.map((inv) => ({
         id: inv.id,
         invoice_number: inv.invoice_number,
         shop_customer: inv.customer_name,
-        time: new Date(inv.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        date: new Date(inv.created_at).toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
+        time: new Date(inv.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        date: new Date(inv.created_at).toLocaleDateString([], { day: "2-digit", month: "short", year: "numeric" }),
         amount: inv.total_amount,
         status: inv.payment_status,
         payment_mode: inv.payment_mode,
       }));
-      setInvoices(formatted);
-    } catch (err) {
-      console.error("Failed to fetch filtered invoices", err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (datePreset === "custom" && (!startDate || !endDate)) {
-      return;
-    }
-    fetchFilteredInvoices();
-  }, [statusFilter, datePreset, startDate, endDate]);
+    },
+  });
 
   const handleEdit = (invoiceId: number) => {
     if (onNavigate) {
@@ -96,11 +94,20 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
       setIsDeleting(true);
       await billingService.deleteInvoice(invoiceToDelete.id);
       setInvoiceToDelete(null);
-      await fetchFilteredInvoices();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["invoices", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["products", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["valuation", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["shops", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["ledger", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["ledgerSummary", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["reports", tenantKey] }),
+      ]);
       if (onRefresh) onRefresh();
     } catch (err: any) {
       console.error("Failed to delete invoice", err);
-      alert(err?.message || "Failed to delete invoice.");
+      setErrorMessage(err?.message || "Failed to delete invoice.");
     } finally {
       setIsDeleting(false);
     }
@@ -365,6 +372,16 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
           </div>
         </Modal>
       )}
+
+      <ConfirmDialog
+        isOpen={!!errorMessage}
+        onClose={() => setErrorMessage(null)}
+        title="Action Failed"
+        message={errorMessage || ""}
+        confirmText="OK"
+        variant="danger"
+        hideCancel
+      />
     </>
   );
 };

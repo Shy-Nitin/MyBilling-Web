@@ -18,7 +18,7 @@ export const Logo: React.FC<LogoProps> = ({
   return (
     <div className="inline-flex items-center gap-2.5 select-none">
       <img
-        src="/Logo.png"
+        src="/Logo.svg"
         alt={alt}
         className={`object-contain ${className}`}
         style={style}

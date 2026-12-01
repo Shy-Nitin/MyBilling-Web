@@ -60,7 +60,28 @@ def list_shops(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    query = db.query(Shop).filter(Shop.user_id == current_user.id)
+    inv_subq = (
+        db.query(
+            Invoice.shop_id.label("shop_id"),
+            func.count(Invoice.id).label("inv_count"),
+            func.coalesce(func.sum(Invoice.total_amount), 0.0).label("inv_total"),
+        )
+        .filter(Invoice.user_id == current_user.id, Invoice.shop_id.isnot(None))
+        .group_by(Invoice.shop_id)
+        .subquery()
+    )
+
+    query = (
+        db.query(
+            Shop,
+            Route.name.label("route_name"),
+            func.coalesce(inv_subq.c.inv_count, 0).label("total_invoices"),
+            func.coalesce(inv_subq.c.inv_total, 0.0).label("total_billed"),
+        )
+        .outerjoin(Route, (Shop.route_id == Route.id) & (Route.user_id == current_user.id))
+        .outerjoin(inv_subq, Shop.id == inv_subq.c.shop_id)
+        .filter(Shop.user_id == current_user.id)
+    )
     if search:
         pattern = f"%{search}%"
         query = query.filter((Shop.name.ilike(pattern)) | (Shop.owner_name.ilike(pattern)) | (Shop.phone.ilike(pattern)))
@@ -69,8 +90,29 @@ def list_shops(
     if status and status.upper() != "ALL":
         query = query.filter(Shop.status == status)
 
-    shops = query.order_by(Shop.current_balance.desc(), Shop.name.asc()).all()
-    return [_enrich_shop_response(s, db, current_user.id) for s in shops]
+    rows = query.order_by(Shop.id.desc()).all()
+    return [
+        ShopResponse(
+            id=shop.id,
+            name=shop.name,
+            owner_name=shop.owner_name,
+            phone=shop.phone,
+            gstin=shop.gstin,
+            address=shop.address,
+            area=shop.area,
+            route_id=shop.route_id,
+            route_name=route_name,
+            credit_limit=shop.credit_limit,
+            current_balance=shop.current_balance,
+            tier=shop.tier,
+            status=shop.status,
+            created_at=shop.created_at,
+            updated_at=shop.updated_at,
+            total_invoices=int(total_invoices or 0),
+            total_billed=float(total_billed or 0.0),
+        )
+        for shop, route_name, total_invoices, total_billed in rows
+    ]
 
 @router.post("", response_model=ShopResponse)
 def create_shop(

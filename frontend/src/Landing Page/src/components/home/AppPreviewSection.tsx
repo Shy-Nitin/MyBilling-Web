@@ -116,7 +116,7 @@ export function AppPreviewSection({ onFinalizePrint, children }: AppPreviewSecti
 
   const [selectedShop, setSelectedShop] = useState("Counter Walk-in (No Udhar)");
   const [customerName, setCustomerName] = useState("Counter Walk-in Retail");
-  const [selectedPaymentMode, setSelectedPaymentMode] = useState("Cash [F2]");
+  const [selectedPaymentMode, setSelectedPaymentMode] = useState("Cash");
   const [categoryFilter, setCategoryFilter] = useState("All Items");
   const [searchQuery, setSearchQuery] = useState("");
   const [productSearch, setProductSearch] = useState("");
@@ -482,7 +482,7 @@ export function AppPreviewSection({ onFinalizePrint, children }: AppPreviewSecti
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Scan barcode [F1] or type SKU / item name..."
+                      placeholder="Scan barcode or type SKU / item name..."
                       className="bg-transparent text-xs text-on-surface placeholder:text-text-muted focus:outline-none w-full font-body-md"
                     />
                     <span className="px-2 py-0.5 rounded border border-border-strong bg-surface-card text-text-muted font-label-mono-sm text-[11px] font-semibold shrink-0">
@@ -629,7 +629,7 @@ export function AppPreviewSection({ onFinalizePrint, children }: AppPreviewSecti
                           Cart is currently empty
                         </span>
                         <p className="font-body-sm text-[11px] text-text-muted max-w-xs">
-                          Click any product on the left or scan barcode [F1] to add line items.
+                          Click any product on the left or scan barcode to add line items.
                         </p>
                       </div>
                     ) : (
@@ -689,10 +689,10 @@ export function AppPreviewSection({ onFinalizePrint, children }: AppPreviewSecti
                       </span>
                       <div className="grid grid-cols-2 gap-2">
                         {[
-                          { label: "Cash [F2]", icon: CreditCard },
+                          { label: "Cash", icon: CreditCard },
                           { label: "UPI / QR", icon: QrCode },
                           { label: "Udhar Credit", icon: Store, badge: "Udhar" },
-                          { label: "Split Pay [F4]", icon: Layers },
+                          { label: "Split Pay", icon: Layers },
                         ].map((mode) => {
                           const Icon = mode.icon;
                           const isSelected = selectedPaymentMode === mode.label;

@@ -18,10 +18,10 @@ export const PaymentMethodSelector: React.FC<PaymentMethodSelectorProps> = ({
     icon: React.ElementType;
     requiresShop?: boolean;
   }> = [
-    { id: "CASH", label: "Cash [F2]", icon: Banknote },
+    { id: "CASH", label: "Cash", icon: Banknote },
     { id: "UPI", label: "UPI / QR", icon: QrCode },
     { id: "UDHAR_CREDIT", label: "Udhar Credit", icon: Store, requiresShop: true },
-    { id: "SPLIT", label: "Split Pay [F4]", icon: Layers },
+    { id: "SPLIT", label: "Split Pay", icon: Layers },
   ];
 
   return (

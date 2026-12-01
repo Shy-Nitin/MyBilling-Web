@@ -1,29 +1,29 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Package, DollarSign, Layers, AlertTriangle, Tag } from "lucide-react";
 import { MetricCard } from "../../../components/common/MetricCard";
 import { ProductTable } from "../components/ProductTable";
 import { AddProductModal } from "../components/AddProductModal";
 import { BulkSelectionBar } from "../components/BulkSelectionBar";
 import { ManageCategoriesModal } from "../../categories/components/ManageCategoriesModal";
+import { ConfirmDialog } from "../../../components/common/ConfirmDialog";
+import { MyBillingLoader } from "../../../components/common/MyBillingLoader";
 import { productService, CreateProductPayload } from "../services/productService";
 import { categoryService } from "../../categories/services/categoryService";
 import { Product } from "../../../types";
 import { formatCurrency } from "../../../lib/formatters";
+import { useAuth } from "../../../context/AuthContext";
+import { getTenantKey } from "../../../lib/queryClient";
 
 export const ProductsPage: React.FC = () => {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<string[]>(["All"]);
-  const [valuation, setValuation] = useState<{
-    cost_valuation: number;
-    wholesale_valuation: number;
-    total_sku_count: number;
-    low_stock_count: number;
-  } | null>(null);
+  const { user, activeWorkspace } = useAuth();
+  const tenantKey = getTenantKey(user, activeWorkspace);
+  const queryClient = useQueryClient();
 
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
-  const [selectedStatus, setSelectedStatus] = useState("All");
+  const [selectedStatus] = useState("All");
 
   // Selection
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -32,44 +32,37 @@ export const ProductsPage: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [editProduct, setEditProduct] = useState<Product | null>(null);
+  const [deactivateTargetId, setDeactivateTargetId] = useState<number | null>(null);
+  const [isDeactivating, setIsDeactivating] = useState(false);
+  const [dialogMessage, setDialogMessage] = useState<{ title: string; message: string; variant: "info" | "danger" } | null>(null);
 
-  useEffect(() => {
-    loadCategories();
-  }, []);
+  const { data: categoryObjects = [] } = useQuery({
+    queryKey: ["categories", tenantKey],
+    queryFn: () => categoryService.getCategories(),
+    staleTime: 4 * 60_000,
+    gcTime: 10 * 60_000,
+  });
 
-  useEffect(() => {
-    loadData();
-  }, [selectedCategory, selectedStatus]);
+  const categories = ["All", ...categoryObjects.map((c) => c.name)];
 
-  const loadCategories = async () => {
-    try {
-      const cats = await categoryService.getCategories();
-      const names = ["All", ...cats.map((c) => c.name)];
-      setCategories(names);
-    } catch (err) {
-      console.error("Failed to load categories", err);
-    }
-  };
+  const { data: products = [], isLoading: loadingProducts } = useQuery({
+    queryKey: ["products", tenantKey, selectedCategory, selectedStatus, appliedSearch],
+    queryFn: () =>
+      productService.getProducts(
+        appliedSearch || undefined,
+        selectedCategory !== "All" ? selectedCategory : undefined,
+        selectedStatus !== "All" ? selectedStatus : undefined
+      ),
+    staleTime: 4 * 60_000,
+    gcTime: 10 * 60_000,
+  });
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [prods, val] = await Promise.all([
-        productService.getProducts(
-          search || undefined,
-          selectedCategory !== "All" ? selectedCategory : undefined,
-          selectedStatus !== "All" ? selectedStatus : undefined
-        ),
-        productService.getValuation(),
-      ]);
-      setProducts(prods);
-      setValuation(val);
-    } catch (err) {
-      console.error("Failed to load products", err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { data: valuation } = useQuery({
+    queryKey: ["valuation", tenantKey],
+    queryFn: () => productService.getValuation(),
+    staleTime: 4 * 60_000,
+    gcTime: 10 * 60_000,
+  });
 
   const handleToggleSelect = (id: number) => {
     setSelectedIds((prev) =>
@@ -87,19 +80,49 @@ export const ProductsPage: React.FC = () => {
 
   const handleSaveProduct = async (payload: CreateProductPayload) => {
     if (editProduct) {
-      await productService.updateProduct(editProduct.id, payload);
+      const updated = await productService.updateProduct(editProduct.id, payload);
+      queryClient.setQueryData<Product[]>(
+        ["products", tenantKey, selectedCategory, selectedStatus, appliedSearch],
+        (prev) => (prev ? prev.map((p) => (p.id === updated.id ? updated : p)) : [updated])
+      );
     } else {
-      await productService.createProduct(payload);
+      const created = await productService.createProduct(payload);
+      queryClient.setQueryData<Product[]>(
+        ["products", tenantKey, selectedCategory, selectedStatus, appliedSearch],
+        (prev) => (prev ? [created, ...prev] : [created])
+      );
     }
-    loadData();
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["products", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["valuation", tenantKey] }),
+    ]);
   };
 
-  const handleDeleteProduct = async (id: number) => {
-    if (confirm("Are you sure you want to deactivate this product?")) {
-      await productService.deleteProduct(id);
-      loadData();
+  const handleConfirmDeactivate = async () => {
+    if (deactivateTargetId === null) return;
+    try {
+      setIsDeactivating(true);
+      await productService.deleteProduct(deactivateTargetId);
+      setDeactivateTargetId(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["products", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["valuation", tenantKey] }),
+      ]);
+    } catch (err: any) {
+      setDeactivateTargetId(null);
+      setDialogMessage({
+        title: "Deactivation Failed",
+        message: err?.message || "Failed to deactivate product.",
+        variant: "danger",
+      });
+    } finally {
+      setIsDeactivating(false);
     }
   };
+
+  if (loadingProducts && products.length === 0) {
+    return <MyBillingLoader message="Loading inventory catalog..." />;
+  }
 
   return (
     <div className="flex flex-col w-full gap-space-lg">
@@ -150,8 +173,11 @@ export const ProductsPage: React.FC = () => {
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && loadData()}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                if (!e.target.value.trim()) setAppliedSearch("");
+              }}
+              onKeyDown={(e) => e.key === "Enter" && setAppliedSearch(search)}
               placeholder="Search product, SKU, barcode..."
               className="w-full text-xs bg-slate-50 border border-slate-200 rounded px-3 py-2 focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary font-medium"
             />
@@ -196,7 +222,7 @@ export const ProductsPage: React.FC = () => {
             className="h-9 px-4 bg-primary-container text-white hover:bg-primary font-semibold text-xs rounded flex items-center gap-1.5 shadow-xs transition-colors"
           >
             <Plus className="w-4 h-4" />
-            <span>Add Product [F2]</span>
+            <span>Add Product</span>
           </button>
         </div>
       </div>
@@ -211,15 +237,27 @@ export const ProductsPage: React.FC = () => {
           setEditProduct(p);
           setIsAddModalOpen(true);
         }}
-        onDelete={handleDeleteProduct}
+        onDelete={(id) => setDeactivateTargetId(id)}
       />
 
       {/* Bulk Selection Sticky Bar */}
       <BulkSelectionBar
         selectedCount={selectedIds.length}
         onClear={() => setSelectedIds([])}
-        onPrintLabels={() => alert(`Generated barcode print batch for ${selectedIds.length} items.`)}
-        onBulkPriceUpdate={() => alert(`Bulk price editor launched for ${selectedIds.length} items.`)}
+        onPrintLabels={() =>
+          setDialogMessage({
+            title: "Barcode Print Batch Ready",
+            message: `Generated barcode print batch for ${selectedIds.length} item(s).`,
+            variant: "info",
+          })
+        }
+        onBulkPriceUpdate={() =>
+          setDialogMessage({
+            title: "Bulk Price Update",
+            message: `Bulk price editor launched for ${selectedIds.length} item(s).`,
+            variant: "info",
+          })
+        }
       />
 
       {/* Add / Edit Product Modal */}
@@ -239,9 +277,31 @@ export const ProductsPage: React.FC = () => {
         isOpen={isCategoryModalOpen}
         onClose={() => setIsCategoryModalOpen(false)}
         onCategoriesChanged={() => {
-          loadCategories();
-          loadData();
+          queryClient.invalidateQueries({ queryKey: ["categories", tenantKey] });
+          queryClient.invalidateQueries({ queryKey: ["products", tenantKey] });
         }}
+      />
+
+      <ConfirmDialog
+        isOpen={deactivateTargetId !== null}
+        onClose={() => setDeactivateTargetId(null)}
+        onConfirm={handleConfirmDeactivate}
+        title="Deactivate Product?"
+        subtitle="Inventory item will be hidden from active billing."
+        message="Are you sure you want to deactivate this product? Historical invoices and stock audit logs will remain intact."
+        confirmText="Deactivate Product"
+        variant="danger"
+        isLoading={isDeactivating}
+      />
+
+      <ConfirmDialog
+        isOpen={!!dialogMessage}
+        onClose={() => setDialogMessage(null)}
+        title={dialogMessage?.title || "Notice"}
+        message={dialogMessage?.message || ""}
+        confirmText="OK"
+        variant={dialogMessage?.variant || "info"}
+        hideCancel
       />
     </div>
   );

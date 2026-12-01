@@ -1,3 +1,4 @@
+from sqlalchemy import text
 from datetime import datetime, timedelta
 from backend.app.core.database import engine, Base, SessionLocal
 from backend.app.models.product import Product
@@ -9,11 +10,42 @@ from backend.app.models.ledger import LedgerEntry
 from backend.app.models.settings import SystemSettings
 from backend.app.models.route import Route
 from backend.app.models.category import Category
+from backend.app.models.backup import SystemBackup
 from backend.app.db.migrate_multitenant import migrate_multitenant
 
+_INDEX_STATEMENTS = (
+    "CREATE INDEX IF NOT EXISTS ix_products_user_active_id ON products (user_id, is_active, id DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_shops_user_id ON shops (user_id, id DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_categories_user_id ON categories (user_id, id DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_suppliers_user_id ON suppliers (user_id, id DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_invoices_user_created ON invoices (user_id, created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_ledger_user_date ON ledger_entries (user_id, transaction_date DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_purchases_user_date ON purchase_orders (user_id, order_date DESC)",
+)
+
+def _is_db_already_initialized() -> bool:
+    """Fast check so serverless cold starts skip redundant create_all and seed counts."""
+    if "sqlite" in str(engine.url):
+        return False
+    try:
+        with engine.connect() as conn:
+            has_user = conn.execute(text("SELECT 1 FROM users LIMIT 1")).fetchone() is not None
+            conn.execute(text("SELECT 1 FROM system_backups LIMIT 1")).fetchone()
+            return has_user
+    except Exception:
+        return False
+
 def init_database():
+    if _is_db_already_initialized():
+        return
+
     migrate_multitenant()
-    Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        for stmt in _INDEX_STATEMENTS:
+            try:
+                conn.execute(text(stmt))
+            except Exception:
+                pass
     db = SessionLocal()
 
     # Check if settings already exist

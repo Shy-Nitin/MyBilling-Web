@@ -326,15 +326,15 @@ def run_all_tests():
     norm_url = normalize_database_url("postgres://usr:pwd@aws-0.pooler.supabase.com:6543/postgres")
     assert norm_url.startswith("postgresql+psycopg2://"), f"URL normalization failed: {norm_url}"
 
-    # Test pooling selection: 6543 should select NullPool for serverless / transaction pooler
+    # Test pooling selection: 6543 should select small QueuePool for warm serverless reuse
     pooler_engine = create_db_engine("postgresql+psycopg2://mock:mock@mock.pooler.supabase.com:6543/postgres")
-    assert isinstance(pooler_engine.pool, NullPool), f"Expected NullPool for port 6543, got {type(pooler_engine.pool)}"
+    assert isinstance(pooler_engine.pool, QueuePool), f"Expected QueuePool for port 6543, got {type(pooler_engine.pool)}"
 
     # Test standard queue pool for direct connection
     direct_engine = create_db_engine("postgresql+psycopg2://mock:mock@mock.supabase.com:5432/postgres")
     assert isinstance(direct_engine.pool, QueuePool), f"Expected QueuePool for port 5432, got {type(direct_engine.pool)}"
 
-    results.append(("11. Supabase PostgreSQL pooling and URL normalization", True, "URL normalized to postgresql+psycopg2; NullPool on 6543, QueuePool on 5432"))
+    results.append(("11. Supabase PostgreSQL pooling and URL normalization", True, "URL normalized to postgresql+psycopg2; QueuePool on 6543 & 5432"))
 
     # Print Summary Matrix
     print("\n" + "=" * 70)

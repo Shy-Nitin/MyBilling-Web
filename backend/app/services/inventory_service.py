@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, case
 from typing import List, Optional
 from backend.app.models.product import Product
 from backend.app.schemas.product import ProductCreate, ProductUpdate, ProductResponse
@@ -29,7 +29,7 @@ def get_products(db: Session, search: Optional[str] = None, category: Optional[s
     if category and category != "All":
         query = query.filter(Product.category == category)
 
-    products = query.order_by(Product.id.asc()).all()
+    products = query.order_by(Product.id.desc()).all()
     results = []
     
     for p in products:
@@ -44,15 +44,16 @@ def get_products(db: Session, search: Optional[str] = None, category: Optional[s
     return results
 
 def get_inventory_valuation(db: Session, user_id: int = 1) -> dict:
-    products = db.query(Product).filter(Product.is_active == True, Product.user_id == user_id).all()
-    total_cost_valuation = sum(p.landed_cost * max(0.0, p.stock_qty) for p in products)
-    total_wholesale_valuation = sum(p.wholesale_rate * max(0.0, p.stock_qty) for p in products)
-    total_items = len(products)
-    low_stock_items = sum(1 for p in products if p.stock_qty <= p.min_stock_threshold)
-    
+    row = db.query(
+        func.coalesce(func.sum(Product.landed_cost * case((Product.stock_qty > 0, Product.stock_qty), else_=0.0)), 0.0).label("cost_val"),
+        func.coalesce(func.sum(Product.wholesale_rate * case((Product.stock_qty > 0, Product.stock_qty), else_=0.0)), 0.0).label("wholesale_val"),
+        func.count(Product.id).label("total_count"),
+        func.coalesce(func.sum(case((Product.stock_qty <= Product.min_stock_threshold, 1), else_=0)), 0).label("low_count"),
+    ).filter(Product.is_active == True, Product.user_id == user_id).first()
+
     return {
-        "cost_valuation": round(total_cost_valuation, 2),
-        "wholesale_valuation": round(total_wholesale_valuation, 2),
-        "total_sku_count": total_items,
-        "low_stock_count": low_stock_items,
+        "cost_valuation": round(float(row.cost_val or 0.0), 2),
+        "wholesale_valuation": round(float(row.wholesale_val or 0.0), 2),
+        "total_sku_count": int(row.total_count or 0),
+        "low_stock_count": int(row.low_count or 0),
     }

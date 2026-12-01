@@ -1,52 +1,48 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ProfitAnalyticsChart } from "../components/ProfitAnalyticsChart";
 import { MarginBreakdownTable } from "../components/MarginBreakdownTable";
 import { ProfitOverviewCard } from "../components/ProfitOverviewCard";
 import { InvoiceProfitTable } from "../components/InvoiceProfitTable";
-import {
-  reportService,
-  ProfitAnalyticsPoint,
-  CategoryMargin,
-  InvoiceProfitSummary,
-} from "../services/reportService";
+import { MyBillingLoader } from "../../../components/common/MyBillingLoader";
+import { ConfirmDialog } from "../../../components/common/ConfirmDialog";
+import { reportService } from "../services/reportService";
+import { useAuth } from "../../../context/AuthContext";
+import { getTenantKey } from "../../../lib/queryClient";
 
 export const ReportsPage: React.FC = () => {
-  const [trends, setTrends] = useState<ProfitAnalyticsPoint[]>([]);
-  const [margins, setMargins] = useState<CategoryMargin[]>([]);
-  const [profitInvoices, setProfitInvoices] = useState<InvoiceProfitSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { user, activeWorkspace } = useAuth();
+  const tenantKey = getTenantKey(user, activeWorkspace);
+  const queryClient = useQueryClient();
+  const [notice, setNotice] = useState<{ title: string; message: string } | null>(null);
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  const { data: trends = [], isLoading: loadingTrends } = useQuery({
+    queryKey: ["reports", tenantKey, "trends"],
+    queryFn: () => reportService.getProfitTrends(),
+    staleTime: 3 * 60_000,
+    gcTime: 10 * 60_000,
+  });
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [tr, mg, pi] = await Promise.all([
-        reportService.getProfitTrends(),
-        reportService.getCategoryMargins(),
-        reportService.getProfitBreakdown(),
-      ]);
-      setTrends(tr);
-      setMargins(mg);
-      setProfitInvoices(pi);
-    } catch (err) {
-      console.error("Failed to load reports", err);
-    } finally {
-      setLoading(false);
-    }
+  const { data: margins = [] } = useQuery({
+    queryKey: ["reports", tenantKey, "margins"],
+    queryFn: () => reportService.getCategoryMargins(),
+    staleTime: 3 * 60_000,
+    gcTime: 10 * 60_000,
+  });
+
+  const { data: profitInvoices = [], isLoading: loadingInvoices } = useQuery({
+    queryKey: ["reports", tenantKey, "breakdown"],
+    queryFn: () => reportService.getProfitBreakdown(),
+    staleTime: 3 * 60_000,
+    gcTime: 10 * 60_000,
+  });
+
+  const refreshReports = () => {
+    queryClient.invalidateQueries({ queryKey: ["reports", tenantKey] });
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[50vh]">
-        <div className="flex flex-col items-center gap-2">
-          <div className="w-8 h-8 border-3 border-teal-600 border-t-transparent rounded-full animate-spin" />
-          <span className="font-mono text-xs text-secondary">Loading profitability intelligence...</span>
-        </div>
-      </div>
-    );
+  if ((loadingTrends || loadingInvoices) && trends.length === 0 && profitInvoices.length === 0) {
+    return <MyBillingLoader message="Loading profitability intelligence..." />;
   }
 
   return (
@@ -55,7 +51,7 @@ export const ReportsPage: React.FC = () => {
       <ProfitAnalyticsChart data={trends} />
 
       {/* Invoice-Wise Realtime Profitability Audit Table with PDF download */}
-      <InvoiceProfitTable invoices={profitInvoices} onRefresh={loadData} />
+      <InvoiceProfitTable invoices={profitInvoices} onRefresh={refreshReports} />
 
       {/* 2-Column Split: Category Margins (8) & Profit Overview (4) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg">
@@ -75,7 +71,12 @@ export const ReportsPage: React.FC = () => {
             <div className="flex flex-col gap-1.5">
               <button
                 type="button"
-                onClick={() => alert("Exported Confidential Cost vs Revenue Reconciliation (CSV)")}
+                onClick={() =>
+                  setNotice({
+                    title: "Reconciliation Exported",
+                    message: "Confidential Cost vs Revenue Reconciliation (CSV) is prepared.",
+                  })
+                }
                 className="w-full py-1.5 px-3 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-xs font-semibold text-slate-700 text-left transition-colors flex justify-between items-center"
               >
                 <span>Cost & Margin Reconciliation</span>
@@ -83,7 +84,12 @@ export const ReportsPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => alert("Annual Profit & Loss statement export prepared.")}
+                onClick={() =>
+                  setNotice({
+                    title: "P&L Statement Prepared",
+                    message: "Annual Profit & Loss statement export is ready.",
+                  })
+                }
                 className="w-full py-1.5 px-3 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-xs font-semibold text-slate-700 text-left transition-colors flex justify-between items-center"
               >
                 <span>Annual Trading P&L Summary</span>
@@ -93,6 +99,16 @@ export const ReportsPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={!!notice}
+        onClose={() => setNotice(null)}
+        title={notice?.title || "Report Ready"}
+        message={notice?.message || ""}
+        confirmText="OK"
+        variant="info"
+        hideCancel
+      />
     </div>
   );
 };

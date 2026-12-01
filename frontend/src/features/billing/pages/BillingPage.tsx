@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Store, Edit3, XCircle } from "lucide-react";
 import { ProductSearch } from "../components/ProductSearch";
 import { ProductGrid } from "../components/ProductGrid";
@@ -6,26 +7,30 @@ import { BillItemsTable, CartItem } from "../components/BillItemsTable";
 import { PaymentMethodSelector } from "../components/PaymentMethodSelector";
 import { BillSummary } from "../components/BillSummary";
 import { InvoiceSuccessModal } from "../components/InvoiceSuccessModal";
+import { ConfirmDialog } from "../../../components/common/ConfirmDialog";
+import { MyBillingLoader } from "../../../components/common/MyBillingLoader";
 import { billingService } from "../services/billingService";
+import { categoryService } from "../../categories/services/categoryService";
 import { settingsService } from "../../settings/services/settingsService";
-import { Product, Shop, Invoice, SystemSettings } from "../../../types";
+import { Product, Invoice } from "../../../types";
+import { useAuth } from "../../../context/AuthContext";
+import { getTenantKey } from "../../../lib/queryClient";
 
 interface BillingPageProps {
   onNavigate?: (path: string) => void;
 }
 
-export const BillingPage: React.FC<BillingPageProps> = ({ onNavigate }) => {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [shops, setShops] = useState<Shop[]>([]);
-  const [settings, setSettings] = useState<SystemSettings | null>(null);
-  const [loading, setLoading] = useState(true);
+export const BillingPage: React.FC<BillingPageProps> = () => {
+  const { user, activeWorkspace } = useAuth();
+  const tenantKey = getTenantKey(user, activeWorkspace);
+  const queryClient = useQueryClient();
 
   // Edit mode state
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
 
   // Filters & selection
   const [search, setSearch] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("All Items");
+  const [selectedCategory, setSelectedCategory] = useState("All");
   const [selectedShopId, setSelectedShopId] = useState<number | null>(null);
   const [customerName, setCustomerName] = useState("Counter Walk-in Retail");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -37,41 +42,49 @@ export const BillingPage: React.FC<BillingPageProps> = ({ onNavigate }) => {
   const [paidAmount, setPaidAmount] = useState<number>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Success modal
+  // Success modal & errors
   const [lastInvoice, setLastInvoice] = useState<Invoice | null>(null);
   const [showSuccess, setShowSuccess] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Submission lock ref to block fast double-clicks
   const isLockedRef = useRef(false);
 
+  const { data: products = [], isLoading: loadingProducts } = useQuery({
+    queryKey: ["products", tenantKey, "billing"],
+    queryFn: () => billingService.getProducts(),
+    staleTime: 4 * 60_000,
+    gcTime: 10 * 60_000,
+  });
+
+  const { data: categoryObjects = [] } = useQuery({
+    queryKey: ["categories", tenantKey],
+    queryFn: () => categoryService.getCategories(true),
+    staleTime: 4 * 60_000,
+    gcTime: 10 * 60_000,
+  });
+
+  const { data: shops = [] } = useQuery({
+    queryKey: ["shops", tenantKey, "billing"],
+    queryFn: () => billingService.getShops(),
+    staleTime: 5 * 60_000,
+    gcTime: 15 * 60_000,
+  });
+
+  const { data: settings = null } = useQuery({
+    queryKey: ["settings", tenantKey],
+    queryFn: () => settingsService.getSettings().catch(() => null),
+    staleTime: 5 * 60_000,
+    gcTime: 15 * 60_000,
+  });
+
   useEffect(() => {
-    loadData();
-  }, []);
-
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [prods, shps, setts] = await Promise.all([
-        billingService.getProducts(),
-        billingService.getShops(),
-        settingsService.getSettings().catch(() => null),
-      ]);
-      setProducts(prods);
-      setShops(shps);
-      if (setts) setSettings(setts);
-
-      // Check URL for ?edit=<id>
-      const urlParams = new URLSearchParams(window.location.search);
-      const editId = urlParams.get("edit");
-      if (editId) {
-        loadInvoiceForEdit(parseInt(editId, 10));
-      }
-    } catch (err) {
-      console.error("Failed to load billing data", err);
-    } finally {
-      setLoading(false);
+    const urlParams = new URLSearchParams(window.location.search);
+    const editId = urlParams.get("edit");
+    if (editId) {
+      loadInvoiceForEdit(parseInt(editId, 10));
     }
-  };
+  }, []);
 
   const loadInvoiceForEdit = async (invoiceId: number) => {
     try {
@@ -86,7 +99,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ onNavigate }) => {
         setExtraDiscount(inv.discount_amount || 0);
 
         // Map items to cart
-        const cartItems: CartItem[] = inv.items.map((it) => ({
+        const cartItems: CartItem[] = (inv.items || []).map((it) => ({
           product_id: it.product_id,
           sku: it.sku,
           name: it.product_name,
@@ -102,7 +115,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ onNavigate }) => {
       }
     } catch (err) {
       console.error("Failed to load invoice for editing", err);
-      alert("Failed to load existing invoice for editing.");
+      setErrorMessage("Failed to load existing invoice for editing.");
     }
   };
 
@@ -245,8 +258,19 @@ export const BillingPage: React.FC<BillingPageProps> = ({ onNavigate }) => {
 
       setLastInvoice(result);
       setShowSuccess(true);
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["dashboard", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["invoices", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["products", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["valuation", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["shops", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["ledger", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["ledgerSummary", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["reports", tenantKey] }),
+      ]);
     } catch (err: any) {
-      alert(`Error saving invoice: ${err.message || err}`);
+      setErrorMessage(`Error saving invoice: ${err.message || err}`);
     } finally {
       setIsSubmitting(false);
       setTimeout(() => {
@@ -270,22 +294,15 @@ export const BillingPage: React.FC<BillingPageProps> = ({ onNavigate }) => {
     if (window.location.search) {
       window.history.pushState({}, "", "/billing");
     }
-
-    loadData();
   };
 
-  // Filtered products
-  const categories = [
-    "All Items",
-    "Staples & Grains",
-    "Edible Oils",
-    "Beverages & Dairy",
-    "Personal Care",
-    "Snacks & Confectionery",
-  ];
+  // Dynamic categories shared with Products section
+  const categories = ["All", ...categoryObjects.map((c) => c.name)];
 
   const filteredProducts = products.filter((p) => {
-    const matchesCat = selectedCategory === "All Items" || p.category === selectedCategory;
+    const matchesCat =
+      selectedCategory === "All" ||
+      (p.category || "").trim().toLowerCase() === selectedCategory.trim().toLowerCase();
     const matchesSearch =
       !search ||
       p.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -293,6 +310,10 @@ export const BillingPage: React.FC<BillingPageProps> = ({ onNavigate }) => {
       (p.barcode && p.barcode.includes(search));
     return matchesCat && matchesSearch;
   });
+
+  if (loadingProducts && products.length === 0) {
+    return <MyBillingLoader message="Loading POS register & catalog..." />;
+  }
 
   return (
     <div className="flex flex-col w-full gap-space-lg">
@@ -464,6 +485,16 @@ export const BillingPage: React.FC<BillingPageProps> = ({ onNavigate }) => {
         isEditMode={!!editingInvoice}
         upiId={settings?.upi_id}
         payeeName={settings?.upi_payee_name || settings?.store_name}
+      />
+
+      <ConfirmDialog
+        isOpen={!!errorMessage}
+        onClose={() => setErrorMessage(null)}
+        title="Billing Notice"
+        message={errorMessage || ""}
+        confirmText="OK"
+        variant="danger"
+        hideCancel
       />
     </div>
   );

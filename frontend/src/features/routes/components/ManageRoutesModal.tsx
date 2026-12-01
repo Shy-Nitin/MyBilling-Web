@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Plus, Edit2, Trash2, MapPin, Loader2, Check } from "lucide-react";
 import { Modal } from "../../../components/common/Modal";
+import { ConfirmDialog } from "../../../components/common/ConfirmDialog";
 import { Route } from "../../../types";
 import { routeService } from "../services/routeService";
 
@@ -25,6 +26,8 @@ export const ManageRoutesModal: React.FC<ManageRoutesModalProps> = ({
   const [editingId, setEditingId] = useState<number | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [routeToDelete, setRouteToDelete] = useState<Route | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -89,20 +92,19 @@ export const ManageRoutesModal: React.FC<ManageRoutesModalProps> = ({
     }
   };
 
-  const handleDelete = async (rt: Route) => {
-    if (
-      !confirm(
-        `Are you sure you want to delete route '${rt.name}'? Shops currently assigned to this route will become unassigned, but will NOT be deleted.`
-      )
-    ) {
-      return;
-    }
+  const handleConfirmDelete = async () => {
+    if (!routeToDelete) return;
     try {
-      await routeService.deleteRoute(rt.id);
+      setIsDeleting(true);
+      await routeService.deleteRoute(routeToDelete.id);
+      setRouteToDelete(null);
       await loadRoutes();
       if (onRoutesChanged) onRoutesChanged();
     } catch (err: any) {
-      alert(err?.message || "Failed to delete route.");
+      setRouteToDelete(null);
+      setError(err?.message || "Failed to delete route.");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -249,7 +251,7 @@ export const ManageRoutesModal: React.FC<ManageRoutesModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDelete(rt)}
+                        onClick={() => setRouteToDelete(rt)}
                         className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors"
                         title="Delete Route"
                       >
@@ -273,6 +275,18 @@ export const ManageRoutesModal: React.FC<ManageRoutesModalProps> = ({
           </button>
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={!!routeToDelete}
+        onClose={() => setRouteToDelete(null)}
+        onConfirm={handleConfirmDelete}
+        title="Delete Delivery Route?"
+        subtitle="Shops will remain safe and active."
+        message={`Are you sure you want to delete route '${routeToDelete?.name}'? Shops currently assigned to this route will become unassigned, but will NOT be deleted.`}
+        confirmText="Delete Route"
+        variant="danger"
+        isLoading={isDeleting}
+      />
     </Modal>
   );
 };

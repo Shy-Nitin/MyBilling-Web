@@ -1,21 +1,28 @@
-import React, { useState, useEffect } from "react";
-import { Plus, Store, AlertTriangle, ShieldCheck, PhoneCall, Wallet, MapPin, Edit2, Trash2, Eye, Navigation } from "lucide-react";
+import React, { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Plus, Store, AlertTriangle, PhoneCall, Wallet, MapPin, Edit2, Trash2, Eye, Navigation } from "lucide-react";
 import { MetricCard } from "../../../components/common/MetricCard";
 import { UdharLimitGauge } from "../components/UdharLimitGauge";
 import { AddShopModal } from "../components/AddShopModal";
 import { CollectPaymentModal } from "../components/CollectPaymentModal";
 import { ShopDetailsModal } from "../components/ShopDetailsModal";
 import { ManageRoutesModal } from "../../routes/components/ManageRoutesModal";
+import { ConfirmDialog } from "../../../components/common/ConfirmDialog";
+import { MyBillingLoader } from "../../../components/common/MyBillingLoader";
 import { shopService, CreateShopPayload } from "../services/shopService";
 import { routeService } from "../../routes/services/routeService";
-import { Shop, Route } from "../../../types";
+import { Shop } from "../../../types";
 import { formatCurrency } from "../../../lib/formatters";
+import { useAuth } from "../../../context/AuthContext";
+import { getTenantKey } from "../../../lib/queryClient";
 
 export const ShopsPage: React.FC = () => {
-  const [shops, setShops] = useState<Shop[]>([]);
-  const [routes, setRoutes] = useState<Route[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { user, activeWorkspace } = useAuth();
+  const tenantKey = getTenantKey(user, activeWorkspace);
+  const queryClient = useQueryClient();
+
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
   const [selectedRouteId, setSelectedRouteId] = useState<string>("ALL");
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
@@ -25,63 +32,68 @@ export const ShopsPage: React.FC = () => {
   const [editShop, setEditShop] = useState<Shop | null>(null);
   const [detailShop, setDetailShop] = useState<Shop | null>(null);
   const [paymentShop, setPaymentShop] = useState<Shop | null>(null);
+  const [shopToDelete, setShopToDelete] = useState<Shop | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    loadRoutes();
-  }, []);
+  const { data: routes = [] } = useQuery({
+    queryKey: ["routes", tenantKey],
+    queryFn: () => routeService.getRoutes(),
+    staleTime: 5 * 60_000,
+    gcTime: 15 * 60_000,
+  });
 
-  useEffect(() => {
-    loadShops();
-  }, [selectedRouteId]);
-
-  const loadRoutes = async () => {
-    try {
-      const data = await routeService.getRoutes();
-      setRoutes(data);
-    } catch (err) {
-      console.error("Failed to load routes", err);
-    }
-  };
-
-  const loadShops = async () => {
-    try {
-      setLoading(true);
+  const { data: shops = [], isLoading: loading } = useQuery({
+    queryKey: ["shops", tenantKey, selectedRouteId, appliedSearch],
+    queryFn: () => {
       const params: any = {};
-      if (search.trim()) params.search = search.trim();
+      if (appliedSearch.trim()) params.search = appliedSearch.trim();
       if (selectedRouteId !== "ALL") params.route_id = parseInt(selectedRouteId, 10);
-      const data = await shopService.getShops(params);
-      setShops(data);
-    } catch (err) {
-      console.error("Failed to load shops", err);
-    } finally {
-      setLoading(false);
-    }
-  };
+      return shopService.getShops(params);
+    },
+    staleTime: 5 * 60_000,
+    gcTime: 15 * 60_000,
+  });
 
   const handleSaveShop = async (payload: CreateShopPayload) => {
     if (editShop) {
-      await shopService.updateShop(editShop.id, payload);
+      const updated = await shopService.updateShop(editShop.id, payload);
+      queryClient.setQueryData<Shop[]>(
+        ["shops", tenantKey, selectedRouteId, appliedSearch],
+        (prev) => (prev ? prev.map((s) => (s.id === updated.id ? updated : s)) : [updated])
+      );
     } else {
-      await shopService.createShop(payload);
+      const created = await shopService.createShop(payload);
+      queryClient.setQueryData<Shop[]>(
+        ["shops", tenantKey, selectedRouteId, appliedSearch],
+        (prev) => (prev ? [created, ...prev] : [created])
+      );
     }
     setEditShop(null);
     setIsAddModalOpen(false);
-    loadShops();
-    loadRoutes();
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["shops", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["routes", tenantKey] }),
+    ]);
   };
 
-  const handleDeleteShop = async (shop: Shop) => {
-    if (!confirm(`Are you sure you want to remove shop '${shop.name}'?`)) {
-      return;
-    }
+  const handleConfirmDeleteShop = async () => {
+    if (!shopToDelete) return;
     try {
-      const res = await shopService.deleteShop(shop.id);
+      setIsDeleting(true);
+      const res = await shopService.deleteShop(shopToDelete.id);
+      setShopToDelete(null);
       setStatusNotice(res.message);
       setTimeout(() => setStatusNotice(null), 6000);
-      loadShops();
-      loadRoutes();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["shops", tenantKey] }),
+        queryClient.invalidateQueries({ queryKey: ["routes", tenantKey] }),
+      ]);
     } catch (err: any) {
-      alert(err?.message || "Failed to delete shop.");
+      setShopToDelete(null);
+      setErrorMessage(err?.message || "Failed to delete shop.");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -92,7 +104,12 @@ export const ShopsPage: React.FC = () => {
     notes?: string
   ) => {
     await shopService.collectPayment(shopId, amount, paymentMode, notes);
-    loadShops();
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["shops", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["dashboard", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["ledger", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["ledgerSummary", tenantKey] }),
+    ]);
   };
 
   // Metric sums
@@ -160,8 +177,11 @@ export const ShopsPage: React.FC = () => {
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && loadShops()}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                if (!e.target.value.trim()) setAppliedSearch("");
+              }}
+              onKeyDown={(e) => e.key === "Enter" && setAppliedSearch(search)}
               placeholder="Search shop, proprietor, phone..."
               className="w-full text-xs bg-slate-50 border border-slate-200 rounded px-3 py-2 focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary font-medium"
             />
@@ -212,9 +232,9 @@ export const ShopsPage: React.FC = () => {
 
       {/* Shops Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-space-md">
-        {loading ? (
-          <div className="col-span-full py-12 text-center text-secondary text-sm bg-white rounded-xl border border-slate-200">
-            Loading shops...
+        {loading && shops.length === 0 ? (
+          <div className="col-span-full bg-white rounded-xl border border-slate-200">
+            <MyBillingLoader message="Loading shop directory..." />
           </div>
         ) : shops.length === 0 ? (
           <div className="col-span-full py-12 text-center text-secondary text-sm bg-white rounded-xl border border-slate-200">
@@ -300,7 +320,7 @@ export const ShopsPage: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => handleDeleteShop(shop)}
+                    onClick={() => setShopToDelete(shop)}
                     className="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors"
                     title="Delete Shop"
                   >
@@ -360,9 +380,31 @@ export const ShopsPage: React.FC = () => {
         isOpen={isRoutesModalOpen}
         onClose={() => setIsRoutesModalOpen(false)}
         onRoutesChanged={() => {
-          loadRoutes();
-          loadShops();
+          queryClient.invalidateQueries({ queryKey: ["routes", tenantKey] });
+          queryClient.invalidateQueries({ queryKey: ["shops", tenantKey] });
         }}
+      />
+
+      <ConfirmDialog
+        isOpen={!!shopToDelete}
+        onClose={() => setShopToDelete(null)}
+        onConfirm={handleConfirmDeleteShop}
+        title="Remove Registered Shop?"
+        subtitle="Historical invoices are always preserved."
+        message={`Are you sure you want to remove '${shopToDelete?.name}'? Shops with existing invoices will be safely archived instead of permanently deleted.`}
+        confirmText="Remove Shop"
+        variant="danger"
+        isLoading={isDeleting}
+      />
+
+      <ConfirmDialog
+        isOpen={!!errorMessage}
+        onClose={() => setErrorMessage(null)}
+        title="Action Failed"
+        message={errorMessage || ""}
+        confirmText="OK"
+        variant="danger"
+        hideCancel
       />
     </div>
   );
