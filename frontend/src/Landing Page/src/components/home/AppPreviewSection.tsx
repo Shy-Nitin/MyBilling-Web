@@ -752,7 +752,7 @@ export function AppPreviewSection({ onFinalizePrint, children }: AppPreviewSecti
                       type="button"
                       disabled={cart.length === 0}
                       onClick={handleFinalize}
-                      className="w-full py-3 px-4 rounded-xl bg-secondary-container text-on-primary font-headline-sm text-sm font-semibold flex items-center justify-center gap-2 shadow-sm hover:bg-primary transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="w-full py-3 px-4 rounded-xl bg-primary text-on-primary font-headline-sm text-sm font-semibold flex items-center justify-center gap-2 shadow-sm hover:bg-primary-hover transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Printer className="w-4 h-4" />
                       <span>Finalize &amp; Print Receipt</span>

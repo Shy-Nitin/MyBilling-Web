@@ -84,6 +84,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setActiveTenantUserId(null);
       setActiveWorkspace(null);
       localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+      if (typeof window !== "undefined") {
+        Object.keys(sessionStorage)
+          .filter((k) => k.startsWith("mybilling_billing_draft_"))
+          .forEach((k) => sessionStorage.removeItem(k));
+      }
       apiClient.clearCache();
       queryClient.clear();
       setAuthToken(null);

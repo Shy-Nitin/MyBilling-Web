@@ -52,21 +52,21 @@ export const ProfitOverviewCard: React.FC<ProfitOverviewCardProps> = ({ profitDa
         </div>
 
         <div className="grid grid-cols-2 gap-2 mt-3 font-mono text-xs">
-          <div className="bg-surface-container-low p-2.5 rounded-lg border border-slate-200/50">
+          <div className="bg-surface-container-low p-2.5 rounded-lg border border-slate-200/50 min-w-0 overflow-hidden">
             <span className="text-slate-400 text-[10px] block">Gross Revenue</span>
-            <span className="font-bold text-slate-800">{formatCurrency(totalRevenue)}</span>
+            <span className="font-bold text-slate-800 block truncate tabular-nums" title={formatCurrency(totalRevenue)}>{formatCurrency(totalRevenue)}</span>
           </div>
-          <div className="bg-surface-container-low p-2.5 rounded-lg border border-slate-200/50">
+          <div className="bg-surface-container-low p-2.5 rounded-lg border border-slate-200/50 min-w-0 overflow-hidden">
             <span className="text-slate-400 text-[10px] block">COGS Cost</span>
-            <span className="font-semibold text-slate-700">{formatCurrency(totalCost)}</span>
+            <span className="font-semibold text-slate-700 block truncate tabular-nums" title={formatCurrency(totalCost)}>{formatCurrency(totalCost)}</span>
           </div>
-          <div className="bg-surface-container-low p-2.5 rounded-lg border border-slate-200/50">
+          <div className="bg-surface-container-low p-2.5 rounded-lg border border-slate-200/50 min-w-0 overflow-hidden">
             <span className="text-slate-400 text-[10px] block">Net Profit</span>
-            <span className="font-bold text-teal-700">{formatCurrency(totalProfit)}</span>
+            <span className="font-bold text-teal-700 block truncate tabular-nums" title={formatCurrency(totalProfit)}>{formatCurrency(totalProfit)}</span>
           </div>
-          <div className="bg-surface-container-low p-2.5 rounded-lg border border-slate-200/50">
+          <div className="bg-surface-container-low p-2.5 rounded-lg border border-slate-200/50 min-w-0 overflow-hidden">
             <span className="text-slate-400 text-[10px] block">Net Margin</span>
-            <span className="font-bold text-slate-900">{marginPct.toFixed(1)}%</span>
+            <span className="font-bold text-slate-900 block truncate tabular-nums">{marginPct.toFixed(1)}%</span>
           </div>
         </div>
 

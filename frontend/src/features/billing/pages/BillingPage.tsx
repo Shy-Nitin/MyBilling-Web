@@ -9,12 +9,45 @@ import { BillSummary } from "../components/BillSummary";
 import { InvoiceSuccessModal } from "../components/InvoiceSuccessModal";
 import { ConfirmDialog } from "../../../components/common/ConfirmDialog";
 import { MyBillingLoader } from "../../../components/common/MyBillingLoader";
+import { AddProductModal } from "../../products/components/AddProductModal";
+import { productService, CreateProductPayload } from "../../products/services/productService";
 import { billingService } from "../services/billingService";
 import { categoryService } from "../../categories/services/categoryService";
 import { settingsService } from "../../settings/services/settingsService";
 import { Product, Invoice } from "../../../types";
 import { useAuth } from "../../../context/AuthContext";
 import { getTenantKey } from "../../../lib/queryClient";
+
+interface BillingDraft {
+  cart: CartItem[];
+  extraDiscount: number;
+  selectedShopId: number | null;
+  customerName: string;
+  customerPhone: string;
+  paymentMode: "CASH" | "UPI" | "UDHAR_CREDIT" | "SPLIT";
+  paidAmount: number;
+}
+
+const getDraftStorageKey = (tenantKey: string) => `mybilling_billing_draft_${tenantKey}`;
+
+const readDraft = (tenantKey: string): Partial<BillingDraft> => {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = sessionStorage.getItem(getDraftStorageKey(tenantKey));
+    return raw ? (JSON.parse(raw) as Partial<BillingDraft>) : {};
+  } catch {
+    return {};
+  }
+};
+
+const clearDraft = (tenantKey: string) => {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.removeItem(getDraftStorageKey(tenantKey));
+  } catch {
+    // ignore storage errors
+  }
+};
 
 interface BillingPageProps {
   onNavigate?: (path: string) => void;
@@ -25,22 +58,38 @@ export const BillingPage: React.FC<BillingPageProps> = () => {
   const tenantKey = getTenantKey(user, activeWorkspace);
   const queryClient = useQueryClient();
 
+  const isEditUrlRef = useRef(
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).has("edit")
+  );
+  const initialDraft = isEditUrlRef.current ? {} : readDraft(tenantKey);
+
   // Edit mode state
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
 
   // Filters & selection
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
-  const [selectedShopId, setSelectedShopId] = useState<number | null>(null);
-  const [customerName, setCustomerName] = useState("Counter Walk-in Retail");
-  const [customerPhone, setCustomerPhone] = useState("");
+  const [selectedShopId, setSelectedShopId] = useState<number | null>(
+    initialDraft.selectedShopId ?? null
+  );
+  const [customerName, setCustomerName] = useState(
+    initialDraft.customerName ?? "Counter Walk-in Retail"
+  );
+  const [customerPhone, setCustomerPhone] = useState(initialDraft.customerPhone ?? "");
 
   // Cart state
-  const [cart, setCart] = useState<CartItem[]>([]);
-  const [extraDiscount, setExtraDiscount] = useState<number>(0);
-  const [paymentMode, setPaymentMode] = useState<"CASH" | "UPI" | "UDHAR_CREDIT" | "SPLIT">("CASH");
-  const [paidAmount, setPaidAmount] = useState<number>(0);
+  const [cart, setCart] = useState<CartItem[]>(
+    Array.isArray(initialDraft.cart) ? initialDraft.cart : []
+  );
+  const [extraDiscount, setExtraDiscount] = useState<number>(initialDraft.extraDiscount ?? 0);
+  const [paymentMode, setPaymentMode] = useState<"CASH" | "UPI" | "UDHAR_CREDIT" | "SPLIT">(
+    initialDraft.paymentMode ?? "CASH"
+  );
+  const [paidAmount, setPaidAmount] = useState<number>(initialDraft.paidAmount ?? 0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Quick-add product modal
+  const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
 
   // Success modal & errors
   const [lastInvoice, setLastInvoice] = useState<Invoice | null>(null);
@@ -49,6 +98,37 @@ export const BillingPage: React.FC<BillingPageProps> = () => {
 
   // Submission lock ref to block fast double-clicks
   const isLockedRef = useRef(false);
+
+  // Persist draft bill in sessionStorage so switching tabs never clears the cart
+  useEffect(() => {
+    if (isEditUrlRef.current || editingInvoice) return;
+    try {
+      const draft: BillingDraft = {
+        cart,
+        extraDiscount,
+        selectedShopId,
+        customerName,
+        customerPhone,
+        paymentMode,
+        paidAmount,
+      };
+      if (
+        cart.length === 0 &&
+        extraDiscount === 0 &&
+        selectedShopId === null &&
+        customerName === "Counter Walk-in Retail" &&
+        !customerPhone &&
+        paymentMode === "CASH" &&
+        paidAmount === 0
+      ) {
+        clearDraft(tenantKey);
+      } else {
+        sessionStorage.setItem(getDraftStorageKey(tenantKey), JSON.stringify(draft));
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [tenantKey, editingInvoice, cart, extraDiscount, selectedShopId, customerName, customerPhone, paymentMode, paidAmount]);
 
   const { data: products = [], isLoading: loadingProducts } = useQuery({
     queryKey: ["products", tenantKey, "billing"],
@@ -258,6 +338,9 @@ export const BillingPage: React.FC<BillingPageProps> = () => {
 
       setLastInvoice(result);
       setShowSuccess(true);
+      if (!editingInvoice) {
+        clearDraft(tenantKey);
+      }
 
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["dashboard", tenantKey] }),
@@ -279,7 +362,22 @@ export const BillingPage: React.FC<BillingPageProps> = () => {
     }
   };
 
+  const handleQuickAddProduct = async (payload: CreateProductPayload) => {
+    const created = await productService.createProduct(payload);
+    queryClient.setQueryData<Product[]>(["products", tenantKey, "billing"], (prev) =>
+      prev ? [created, ...prev] : [created]
+    );
+    handleAddToCart(created);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["products", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["valuation", tenantKey] }),
+      queryClient.invalidateQueries({ queryKey: ["categories", tenantKey] }),
+    ]);
+  };
+
   const handleResetForNewBill = () => {
+    isEditUrlRef.current = false;
+    clearDraft(tenantKey);
     setCart([]);
     setExtraDiscount(0);
     setSelectedShopId(null);
@@ -411,6 +509,7 @@ export const BillingPage: React.FC<BillingPageProps> = () => {
             categories={categories}
             selectedCategory={selectedCategory}
             onSelectCategory={setSelectedCategory}
+            onQuickAddProduct={() => setIsQuickAddOpen(true)}
           />
 
           <ProductGrid
@@ -485,6 +584,13 @@ export const BillingPage: React.FC<BillingPageProps> = () => {
         isEditMode={!!editingInvoice}
         upiId={settings?.upi_id}
         payeeName={settings?.upi_payee_name || settings?.store_name}
+      />
+
+      <AddProductModal
+        isOpen={isQuickAddOpen}
+        onClose={() => setIsQuickAddOpen(false)}
+        onSubmit={handleQuickAddProduct}
+        categoryList={categories.filter((c) => c !== "All")}
       />
 
       <ConfirmDialog
